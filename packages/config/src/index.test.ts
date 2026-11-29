@@ -120,7 +120,7 @@ describe('GitHub and Discord configuration', () => {
     expect(discordError).not.toContain(discordSecret);
   });
 
-  it('rejects live provider selection until its adapter is implemented', () => {
+  it('keeps live providers disabled until their end-to-end paths are implemented', () => {
     expect(() => loadConfig({
       GITHUB_CONNECTOR: 'live',
       GITHUB_TOKEN: 'test-github-token',

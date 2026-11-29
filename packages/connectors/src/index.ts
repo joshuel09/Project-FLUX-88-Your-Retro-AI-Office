@@ -24,6 +24,23 @@ export {
   GitHubRateLimitError,
   GitHubResponseError,
 } from './github/client.js';
+export {
+  createDiscordClient,
+  DiscordAuthenticationError,
+  DiscordClientError,
+  DiscordPermissionError,
+  DiscordRateLimitError,
+  DiscordResponseError,
+  DiscordTimeoutError,
+  DiscordTransientError,
+} from './discord/client.js';
+export type {
+  DiscordClient,
+  DiscordClientOptions,
+  DiscordNotificationTemplate,
+  DiscordSendRequest,
+  DiscordSendResult,
+} from './discord/client.js';
 export type {
   GitHubApiComment,
   GitHubApiCommit,
