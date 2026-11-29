@@ -4,6 +4,8 @@ All validation runs in mock mode without GitHub or Discord credentials.
 
 The worker schedules review reminders only when `review_reminder` is enabled in `DISCORD_NOTIFICATION_TEMPLATES`. `DISCORD_REMINDER_INTERVAL_HOURS` defaults to 24 and accepts 1–168 hours. `QUIET_HOURS` defaults to `22:00-07:00` and uses the worker host's local time. Scheduled records remain dashboard-visible and pending; Discord delivery still requires the exact owner-approved batch implemented by T010.
 
+The connectors package provides an injected-fetch Discord client restricted to the configured guild/channel and enabled `task_update` / `review_reminder` templates. It renders bounded server-side messages and suppresses all mentions. This transport client is not a dispatch authorization path; live delivery remains disabled until T010 connects it to the grant-bound approved-batch outbox. The provider nonce protects retries only during Discord's short duplicate-detection window, so durable dedupe belongs to that outbox.
+
 1. Start PostgreSQL and Redis using the repository quickstart, then apply migrations and seed data.
 2. Run connector contract tests with injected mock GitHub and Discord providers.
 3. In a disposable integration database, map a fake GitHub PR to a task, ingest a review comment, and verify it appears once with its source URL and untrusted provenance.

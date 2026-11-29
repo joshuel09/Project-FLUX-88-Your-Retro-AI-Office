@@ -92,7 +92,7 @@ const envSchema = z.object({
     if (config.DISCORD_NOTIFICATION_TEMPLATES.length === 0) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['DISCORD_NOTIFICATION_TEMPLATES'], message: 'must enable at least one template for live Discord mode' });
     }
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['DISCORD_CONNECTOR'], message: 'live Discord mode is unavailable until its adapter is implemented' });
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['DISCORD_CONNECTOR'], message: 'live Discord delivery is unavailable until its grant-bound dispatch path is implemented' });
   }
 });
 
