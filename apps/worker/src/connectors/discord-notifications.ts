@@ -16,7 +16,7 @@ export interface DiscordDeliveryValidationInput {
     expiresAt: Date;
     batchId: string | null;
     targetResource: string;
-    message: { id: string; taskId: string | null; body: string };
+    message: { notificationId: string; taskId: string | null; body: string };
     actionPayload: unknown;
   };
   notification: {
@@ -51,10 +51,10 @@ export function validateDiscordDelivery(input: DiscordDeliveryValidationInput): 
   const expectedTarget = `discord:${destination.guildId}:${destination.channelId}`;
   const approvedMessage = request.message;
   if (request.targetResource !== expectedTarget) return { ok: false, code: 'destination_changed' };
-  if (notification.id !== approvedMessage.id || notification.approvalRequestId !== request.id ||
+  if (notification.id !== approvedMessage.notificationId || notification.approvalRequestId !== request.id ||
       notification.approvalBatchId !== request.batchId || notification.taskId !== approvedMessage.taskId ||
       notification.body !== approvedMessage.body || notification.deliveryStatus !== 'pending' ||
-      delivery.payload.batchMessageId !== approvedMessage.id || delivery.payload.message === undefined ||
+      delivery.payload.batchMessageId !== approvedMessage.notificationId || delivery.payload.message === undefined ||
       canonical(delivery.payload.message) !== canonical(approvedMessage) ||
       canonical(delivery.payload.actionPayload) !== canonical(request.actionPayload)) {
     return { ok: false, code: 'message_changed' };
@@ -128,7 +128,7 @@ export async function dispatchNextDiscordNotification(
         id: request.id, status: request.status, requester, actionType: request.actionType,
         expiresAt: request.expiresAt, batchId: request.batchId, targetResource: request.targetResource,
         actionPayload: request.actionPayload,
-        message: { id: message.notificationId!, taskId: message.taskId!, body: message.body! },
+        message: { notificationId: message.notificationId!, taskId: message.taskId!, body: message.body! },
       },
       notification: {
         id: notification.id, approvalRequestId: notification.approvalRequestId,

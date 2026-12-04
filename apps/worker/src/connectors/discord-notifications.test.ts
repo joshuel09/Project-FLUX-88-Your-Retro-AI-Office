@@ -6,7 +6,7 @@ const request = {
   expiresAt: new Date('2026-12-02T12:10:00.000Z'), batchId: 'batch-1',
   targetResource: 'discord:12345678901234567:22345678901234567',
   actionPayload: { guildId: '12345678901234567', channelId: '22345678901234567', messages: [{ notificationId: 'message-1', taskId: 'task-1', body: 'Approved body' }] },
-  message: { id: 'message-1', taskId: 'task-1', body: 'Approved body' },
+  message: { notificationId: 'message-1', taskId: 'task-1', body: 'Approved body' },
 };
 const delivery = {
   connector: 'discord', operation: 'external_communication', status: 'pending',
