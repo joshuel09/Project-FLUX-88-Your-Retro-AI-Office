@@ -22,6 +22,12 @@ type Approval = {
 };
 
 type Decision = 'approve' | 'reject';
+type Notification = {
+  id: string; channel: 'dashboard' | 'discord'; taskId: string | null; body: string;
+  deliveryInterval: string | null;
+  dedupeKey: string; deliveryStatus: 'pending' | 'attempting' | 'sent' | 'failed' | null;
+  approvalRequestId: string | null; approvalBatchId: string | null; quietHoursDeferred: boolean;
+};
 
 function remainingLabel(expiresAt: string, now: number) {
   const seconds = Math.max(0, Math.floor((new Date(expiresAt).getTime() - now) / 1000));
@@ -32,6 +38,8 @@ function remainingLabel(expiresAt: string, now: number) {
 
 export function ApprovalInbox() {
   const [items, setItems] = useState<Approval[]>([]);
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [selectedNotificationIds, setSelectedNotificationIds] = useState<string[]>([]);
   const [selected, setSelected] = useState<Approval | null>(null);
   const [decision, setDecision] = useState<Decision | null>(null);
   const [password, setPassword] = useState('');
@@ -45,14 +53,38 @@ export function ApprovalInbox() {
   const load = useCallback(async () => {
     setError('');
     try {
-      const result = await api.get<{ items: Approval[] }>('/api/v1/approvals?status=pending');
-      setItems(result.items);
+      const [approvals, notificationRows] = await Promise.all([
+        api.get<{ items: Approval[] }>('/api/v1/approvals?status=pending'),
+        api.get<{ items: Notification[] }>('/api/v1/notifications?limit=100').catch(() => ({ items: [] as Notification[] })),
+      ]);
+      setItems(approvals.items);
+      const reservedReminders = new Set(notificationRows.items.filter((item) => item.channel === 'discord')
+        .map((item) => `${item.dedupeKey}:${item.deliveryInterval ?? ''}`));
+      setNotifications(notificationRows.items.filter((item) => item.channel === 'dashboard' && item.deliveryStatus === 'pending' &&
+        item.taskId !== null && item.approvalRequestId === null && item.dedupeKey.startsWith('github-feedback:') && !item.quietHoursDeferred &&
+        !reservedReminders.has(`${item.dedupeKey}:${item.deliveryInterval ?? ''}`)));
     } catch (err) {
       setError(err instanceof ApiRequestError ? err.message : 'Could not load approval requests.');
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const requestDiscordBatch = async () => {
+    if (busy || selectedNotificationIds.length === 0) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.post('/api/v1/approvals/discord-batches', { notificationIds: selectedNotificationIds });
+      setNotice('Exact Discord batch added to the approval inbox. Review every message before approving.');
+      setSelectedNotificationIds([]);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiRequestError ? err.message : 'Could not prepare this Discord batch.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     void load();
@@ -104,9 +136,32 @@ export function ApprovalInbox() {
       </div>
       {notice && <p role="status" className="border border-cyan-neon p-2 text-sm text-cyan-neon">{notice}</p>}
       {error && <p role="alert" className="border border-magenta-neon p-2 text-sm text-magenta-soft">{error}</p>}
-      {loading ? <p role="status" className="text-sm text-amber-warm">Loading approval requests…</p> : items.length === 0 ? (
+      {notifications.length > 0 && (
+        <fieldset className="border border-navy-700 p-4">
+          <legend className="px-2 text-sm font-semibold text-amber-warm">Prepare Discord review reminders</legend>
+          <p className="mb-3 text-sm text-cyan-soft">Select up to 25 dashboard reminders. The approval request snapshots the exact text and configured destination for 15 minutes.</p>
+          <ul className="flex flex-col gap-2">
+            {notifications.map((notification) => (
+              <li key={notification.id}>
+                <label className="flex cursor-pointer items-start gap-3 border border-navy-800 p-3 text-sm text-cyan-soft">
+                  <input type="checkbox" checked={selectedNotificationIds.includes(notification.id)}
+                    disabled={!selectedNotificationIds.includes(notification.id) && selectedNotificationIds.length >= 25}
+                    onChange={(event) => setSelectedNotificationIds((current) => event.target.checked
+                      ? [...current, notification.id] : current.filter((id) => id !== notification.id))} />
+                  <span><span className="block text-xs text-cyan-soft/60">Task {notification.taskId}</span>{notification.body}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <button type="button" disabled={busy || selectedNotificationIds.length === 0} onClick={() => void requestDiscordBatch()}
+            className="mt-3 border border-amber-deep px-3 py-2 text-sm text-amber-warm disabled:opacity-50">
+            {busy ? 'Preparing…' : `Request approval for ${selectedNotificationIds.length} messages`}
+          </button>
+        </fieldset>
+      )}
+      {loading ? <p role="status" className="text-sm text-amber-warm">Loading approval requests…</p> : items.length === 0 && notifications.length === 0 ? (
         <EmptyState title="No pending approvals" description="New requests that need your review will appear here." />
-      ) : (
+      ) : items.length > 0 ? (
         <ul className="flex flex-col gap-3">
           {items.map((item) => (
             <li key={item.id}>
@@ -128,7 +183,7 @@ export function ApprovalInbox() {
             </li>
           ))}
         </ul>
-      )}
+      ) : null}
 
       {selected && (
         <div role="dialog" aria-modal="true" aria-labelledby="approval-detail-title" className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/80 p-4">

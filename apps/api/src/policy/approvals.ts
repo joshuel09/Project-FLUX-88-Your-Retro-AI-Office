@@ -1,9 +1,9 @@
 /** T040: immutable requests, owner decisions, and transactional single-use capabilities. */
 import { createHash } from 'node:crypto';
-import { and, asc, desc, eq, gt, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
-import { agentConfigSchema, policyConfigSchema, proposalSchema, type Json } from '@flux88/agents';
+import { agentConfigSchema, discordNotificationBatchSchema, policyConfigSchema, proposalSchema, type Json } from '@flux88/agents';
 export { proposalSchema, type ApprovalProposal } from '@flux88/agents';
 import { AGENT_IDS, type AgentId } from '@flux88/core';
 import { mockTargetStateHash, schema, type Db } from '@flux88/db';
@@ -12,7 +12,7 @@ import { containsSecretMaterial, detectSecretShaped } from '@flux88/memory';
 import { DUMMY_HASH_PROMISE, verifyPassword } from '../auth/passwords.js';
 import { evaluatePolicy } from './engine.js';
 
-const { approvalRequests: requests, approvalGrants: grants, agents, outbox, auditEvents, owner, sessions } = schema;
+const { approvalRequests: requests, approvalGrants: grants, agents, outbox, auditEvents, owner, sessions, notifications } = schema;
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 export type ApprovalRequest = typeof requests.$inferSelect;
 export type ApprovalActor = { kind: 'owner' } | { kind: 'agent'; agentId: AgentId };
@@ -85,7 +85,9 @@ export async function createApprovalRequest(db: Db | Tx, rawActor: ApprovalActor
     if (existing) return { ok: true, value: existing };
     if (expiry.getTime() - Date.now() < MIN_TTL_MS) return denied(tx, 'invalid_input');
     const targetAccounts = await tx.select({ config: schema.connectorAccounts.config }).from(schema.connectorAccounts);
-    const targetStateHash = mockTargetStateHash(targetAccounts, input.targetResource);
+    const targetStateHash = input.actionType === 'external_communication' && input.batchId
+      ? stateHash({ targetResource: input.targetResource, actionPayload: input.actionPayload })
+      : mockTargetStateHash(targetAccounts, input.targetResource);
     const [request] = await tx.insert(requests).values({
       requestingActorType: actor.kind, requestingAgentId: actor.kind === 'agent' ? actor.agentId : null,
       actionType: input.actionType, actionPayload: input.actionPayload, targetResource: input.targetResource, targetStateHash,
@@ -141,12 +143,15 @@ function capability(id: string, approvalRequestId: string): ApprovalGrant {
 async function expirePending(tx: Tx, request: ApprovalRequest) {
   if (request.status !== 'pending' || request.expiresAt.getTime() > Date.now()) return false;
   await tx.update(requests).set({ status: 'expired', decidedBy: 'expiry', decidedAt: new Date(Date.now()) }).where(eq(requests.id, request.id));
+  if (request.batchId && request.actionType === 'external_communication') {
+    await tx.update(notifications).set({ deliveryStatus: null }).where(eq(notifications.approvalRequestId, request.id));
+  }
   await audit(tx, 'approval.expired', request.id, 'system');
   return true;
 }
 
 export async function decideApproval(db: Db, authorization: OwnerAuthorization, id: string, decision: 'approve' | 'reject', reason = ''):
-  Promise<ApprovalResult<{ request: ApprovalRequest; grant: ApprovalGrant | null }>> {
+  Promise<ApprovalResult<{ request: ApprovalRequest; grant: ApprovalGrant | null; grants: ApprovalGrant[] }>> {
   const proof = proofs.get(authorization);
   proofs.delete(authorization); // A verification authorizes one decision attempt, including concurrent attempts.
   if (!proof || proof.expiresAt <= Date.now()) return db.transaction((tx) => denied(tx, 'auth_failed'));
@@ -164,24 +169,39 @@ export async function decideApproval(db: Db, authorization: OwnerAuthorization, 
     if (await expirePending(tx, request) || request.expiresAt.getTime() <= Date.now()) return denied(tx, 'expired', id);
     if (request.status !== 'pending') {
       if (decision === 'approve' && request.status === 'approved') {
-        const [grant] = await tx.select().from(grants).where(eq(grants.approvalRequestId, id));
-        if (grant) return { ok: true, value: { request, grant: capability(grant.id, id) } };
+        const existingGrants = await tx.select().from(grants).where(eq(grants.approvalRequestId, id));
+        if (existingGrants.length) {
+          const capabilities = existingGrants.map((grant) => capability(grant.id, id));
+          return { ok: true, value: { request, grant: capabilities[0]!, grants: capabilities } };
+        }
       }
-      if (decision === 'reject' && request.status === 'rejected') return { ok: true, value: { request, grant: null } };
+      if (decision === 'reject' && request.status === 'rejected') return { ok: true, value: { request, grant: null, grants: [] } };
       return denied(tx, 'conflict', id);
+    }
+    const batch = decision === 'approve' && request.actionType === 'external_communication' && request.batchId
+      ? discordNotificationBatchSchema.safeParse(request.actionPayload) : null;
+    if (decision === 'approve' && request.batchId && (request.requestingActorType !== 'owner' ||
+        request.actionType !== 'external_communication' || !batch?.success ||
+        request.targetResource !== `discord:${batch.data.guildId}:${batch.data.channelId}`)) {
+      return denied(tx, 'invalid_input', id);
     }
     const [updated] = await tx.update(requests).set({ status: decision === 'approve' ? 'approved' : 'rejected',
       decidedBy: 'owner', decidedAt: new Date(Date.now()), decisionReason: reason,
     }).where(eq(requests.id, id)).returning();
     if (!updated) throw new Error('approval decision returned no row');
-    let grant: ApprovalGrant | null = null;
+    if (decision === 'reject' && request.batchId && request.actionType === 'external_communication') {
+      await tx.update(notifications).set({ deliveryStatus: null }).where(eq(notifications.approvalRequestId, request.id));
+    }
+    let mintedCapabilities: ApprovalGrant[] = [];
     if (decision === 'approve') {
-      const [minted] = await tx.insert(grants).values({ approvalRequestId: id }).returning();
-      if (!minted) throw new Error('grant insert returned no row');
-      grant = capability(minted.id, id);
+      const inserted = await tx.insert(grants).values(batch?.success
+        ? batch.data.messages.map((message) => ({ approvalRequestId: id, batchMessageId: message.notificationId }))
+        : [{ approvalRequestId: id }]).returning();
+      if (!inserted.length) throw new Error('grant insert returned no rows');
+      mintedCapabilities = inserted.map((grant) => capability(grant.id, id));
     }
     await audit(tx, decision === 'approve' ? 'approval.approved' : 'approval.rejected', id, { kind: 'owner' });
-    return { ok: true, value: { request: updated, grant } };
+    return { ok: true, value: { request: updated, grant: mintedCapabilities[0] ?? null, grants: mintedCapabilities } };
   });
 }
 
@@ -238,6 +258,7 @@ export async function consumeApprovalGrant(db: Db, grant: ApprovalGrant, expecte
     const [request] = await tx.select().from(requests).where(eq(requests.id, grant.approvalRequestId)).for('update');
     const [persisted] = await tx.select().from(grants).where(eq(grants.id, grant.id)).for('update');
     if (!request || !persisted || persisted.approvalRequestId !== request.id) return denied(tx, 'invalid_grant');
+    if (request.actionType === 'external_communication' && request.batchId) return denied(tx, 'invalid_input', request.id);
     if (persisted.consumedAt) return denied(tx, 'already_consumed', request.id);
     if (await expirePending(tx, request) || request.expiresAt.getTime() <= Date.now()) return denied(tx, 'expired', request.id);
     if (request.status !== 'approved') return denied(tx, 'permission_denied', request.id);
@@ -289,6 +310,59 @@ export async function consumeApprovalGrant(db: Db, grant: ApprovalGrant, expecte
     await audit(tx, 'approval.consumed', request.id, approvalBinding(request).requester, { grantId: grant.id, outboxId: delivery.id });
     if (updatedAgent) await audit(tx, 'agent.config_changed', request.id, approvalBinding(request).requester, { agentId: updatedAgent.id });
     return { ok: true, value: { outboxId: delivery.id, agent: updatedAgent } };
+  });
+}
+
+/** Atomically consumes one distinct grant per exact notification and enqueues those messages. */
+export async function queueApprovedDiscordNotificationBatch(db: Db, requestId: string): Promise<ApprovalResult<{ outboxIds: string[] }>> {
+  if (!uuid.safeParse(requestId).success) return { ok: false, code: 'invalid_input' };
+  return db.transaction(async (tx) => {
+    const [request] = await tx.select().from(requests).where(eq(requests.id, requestId)).for('update');
+    const batch = request ? discordNotificationBatchSchema.safeParse(request.actionPayload) : null;
+    if (!request || request.status !== 'approved' || request.requestingActorType !== 'owner' ||
+        request.actionType !== 'external_communication' || !request.batchId || !batch?.success ||
+        request.targetResource !== `discord:${batch.data.guildId}:${batch.data.channelId}`) {
+      return denied(tx, 'invalid_input', requestId);
+    }
+    if (request.expiresAt.getTime() <= Date.now()) return denied(tx, 'expired', requestId);
+    const ids = batch.data.messages.map((message) => message.notificationId);
+    const batchGrants = await tx.select().from(grants).where(eq(grants.approvalRequestId, requestId)).for('update');
+    if (batchGrants.length !== batch.data.messages.length || batchGrants.some((grant) => !ids.includes(grant.batchMessageId ?? ''))) {
+      return denied(tx, 'invalid_grant', requestId);
+    }
+    if (batchGrants.every((grant) => grant.consumedAt !== null)) {
+      const existing = await tx.select({ id: outbox.id }).from(outbox).where(inArray(outbox.grantId, batchGrants.map((grant) => grant.id)));
+      return existing.length === batch.data.messages.length
+        ? { ok: true, value: { outboxIds: existing.map((row) => row.id) } }
+        : denied(tx, 'already_consumed', requestId);
+    }
+    if (batchGrants.some((grant) => grant.consumedAt !== null)) return denied(tx, 'already_consumed', requestId);
+    const batchNotifications = await tx.select().from(notifications).where(inArray(notifications.id, ids)).for('update');
+    if (batchNotifications.length !== batch.data.messages.length || batchNotifications.some((notification) => {
+      const message = batch.data.messages.find((candidate) => candidate.notificationId === notification.id);
+      return !message || notification.channel !== 'discord' || notification.taskId !== message.taskId || notification.body !== message.body ||
+        notification.approvalRequestId !== request.id || notification.approvalBatchId !== request.batchId ||
+        notification.approvalExpiresAt?.getTime() !== request.expiresAt.getTime() || notification.deliveryStatus !== 'pending';
+    })) return denied(tx, 'binding_mismatch', requestId);
+    const grantByMessage = new Map(batchGrants.map((grant) => [grant.batchMessageId!, grant]));
+    const createdIds: string[] = [];
+    for (const message of batch.data.messages) {
+      const grant = grantByMessage.get(message.notificationId);
+      if (!grant) return denied(tx, 'invalid_grant', requestId);
+      await tx.update(grants).set({ consumedAt: new Date(Date.now()) }).where(eq(grants.id, grant.id));
+      const [delivery] = await tx.insert(outbox).values({
+        connector: 'discord', operation: request.actionType, grantId: grant.id,
+        payload: { approvalRequestId: request.id, requester: { kind: 'owner' }, actionType: request.actionType,
+          targetResource: request.targetResource, actionPayload: request.actionPayload,
+          expiresAt: request.expiresAt.toISOString(), requesterPolicyHash: null,
+          targetStateHash: request.targetStateHash, batchMessageId: message.notificationId, message },
+        idempotencyKey: `approval:${request.id}:message:${message.notificationId}`,
+      }).returning({ id: outbox.id });
+      if (!delivery) throw new Error('Discord outbox insert returned no row');
+      createdIds.push(delivery.id);
+    }
+    await audit(tx, 'approval.batch_consumed', request.id, { kind: 'owner' }, { outboxCount: createdIds.length });
+    return { ok: true, value: { outboxIds: createdIds } };
   });
 }
 

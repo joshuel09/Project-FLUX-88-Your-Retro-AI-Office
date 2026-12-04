@@ -11,7 +11,8 @@ import { createApp } from '../app.js';
 import { evaluateAndAuditPolicy } from './engine.js';
 import {
   approvalBinding, consumeApprovalGrant, createApprovalRequest, decideApproval, getApproval, stateHash,
-  listApprovals, loadApprovalGrant, prepareAgentConfigChange, reauthenticateOwner,
+  listApprovals, loadApprovalGrant, prepareAgentConfigChange, queueApprovedDiscordNotificationBatch,
+  reauthenticateOwner,
   type ApprovalGrant, type ApprovalRequest, type ApprovalResult, type OwnerAuthorization,
 } from './approvals.js';
 
@@ -21,7 +22,8 @@ let app: ReturnType<typeof createApp>['app'];
 let cookie = '';
 let sessionId = '';
 const password = 't040-owner-test-password';
-const config = loadConfig({ ...process.env, DATABASE_URL: TEST_DATABASE_URL });
+const config = loadConfig({ ...process.env, DATABASE_URL: TEST_DATABASE_URL, DISCORD_CONNECTOR: 'mock',
+  DISCORD_GUILD_ID: '12345678901234567', DISCORD_CHANNEL_ID: '22345678901234567' });
 const marty = AGENT_CONFIG_BY_ID.get('marty')!;
 function value<T>(result: ApprovalResult<T>): T {
   if (!result.ok) throw new Error(`unexpected refusal: ${result.code}`);
@@ -149,6 +151,44 @@ describe('immutable approval lifecycle', () => {
 });
 
 describe('single-use capability consumption', () => {
+  it('binds a reminder batch to one owner decision and distinct one-use grants per message', async () => {
+    const [taskA, taskB] = await db.insert(schema.tasks).values([
+      { title: 'First reminder', creator: 'owner' }, { title: 'Second reminder', creator: 'owner' },
+    ]).returning();
+    const [sourceA, sourceB] = await db.insert(schema.notifications).values([
+      { taskId: taskA!.id, body: 'Reminder A', dedupeKey: `github-feedback:${randomUUID()}:review-reminder`, deliveryStatus: 'pending', deliveryInterval: new Date() },
+      { taskId: taskB!.id, body: 'Reminder B', dedupeKey: `github-feedback:${randomUUID()}:review-reminder`, deliveryStatus: 'pending', deliveryInterval: new Date() },
+    ]).returning();
+    expect((await http('/api/v1/approvals/discord-batches', { notificationIds: [sourceA!.id, sourceB!.id] }, 'POST', false)).status)
+      .toBe(401);
+    const preparedResponse = await http('/api/v1/approvals/discord-batches', { notificationIds: [sourceA!.id, sourceB!.id] });
+    expect(preparedResponse.status).toBe(201);
+    const approval = await preparedResponse.json() as ApprovalRequest;
+    expect(approval.batchId).toBeTruthy();
+    expect(approval.actionPayload).toMatchObject({
+      guildId: '12345678901234567', channelId: '22345678901234567',
+      messages: [{ body: 'Reminder A' }, { body: 'Reminder B' }],
+    });
+    expect((await db.select().from(schema.notifications).where(eq(schema.notifications.approvalRequestId, approval.id))))
+      .toHaveLength(2);
+    const decisionResponse = await http(`/api/v1/approvals/${approval.id}/approve`, { password });
+    expect(decisionResponse.status).toBe(200);
+    expect(await decisionResponse.json()).toMatchObject({ outboxIds: expect.arrayContaining([expect.any(String), expect.any(String)]) });
+    const queuedAgain = await queueApprovedDiscordNotificationBatch(db, approval.id);
+    expect(queuedAgain.ok).toBe(true);
+    if (queuedAgain.ok) expect(queuedAgain.value.outboxIds).toHaveLength(2);
+    const scopedGrants = await db.select().from(schema.approvalGrants).where(eq(schema.approvalGrants.approvalRequestId, approval.id));
+    expect(scopedGrants.map((grant) => grant.batchMessageId).sort()).toEqual(
+      (approval.actionPayload as { messages: Array<{ notificationId: string }> }).messages.map((message) => message.notificationId).sort(),
+    );
+    await expect(db.update(schema.approvalGrants).set({ batchMessageId: randomUUID() })
+      .where(eq(schema.approvalGrants.id, scopedGrants[0]!.id))).rejects.toThrow(/invalid grant consumption/i);
+    const deliveries = await db.select().from(schema.outbox).where(eq(schema.outbox.operation, 'external_communication'));
+    const batchDeliveries = deliveries.filter((row) => row.payload && (row.payload as { approvalRequestId?: string }).approvalRequestId === approval.id);
+    expect(batchDeliveries).toHaveLength(2);
+    expect(new Set(batchDeliveries.map((row) => row.grantId)).size).toBe(2);
+  });
+
   it('denies and audits an unapproved restricted action without creating an outbox delivery', async () => {
     try {
       await db.update(schema.agents).set({ config: {

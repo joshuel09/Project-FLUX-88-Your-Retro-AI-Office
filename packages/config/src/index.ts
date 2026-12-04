@@ -47,7 +47,7 @@ const envSchema = z.object({
   DISCORD_OWNER_USER_ID: z.preprocess((value) => value === '' ? undefined : value, discordSnowflake.optional()),
   DISCORD_GUILD_ID: z.preprocess((value) => value === '' ? undefined : value, discordSnowflake.optional()),
   DISCORD_CHANNEL_ID: z.preprocess((value) => value === '' ? undefined : value, discordSnowflake.optional()),
-  DISCORD_NOTIFICATION_TEMPLATES: commaSeparated(z.enum(['task_update', 'review_reminder'])),
+  DISCORD_NOTIFICATION_TEMPLATES: commaSeparated(z.enum(['task_update', 'review_reminder', 'approved_message'])),
   DISCORD_REMINDER_INTERVAL_HOURS: z.coerce.number().int().min(1).max(168).default(24),
   TRELLO_CONNECTOR: z.enum(['mock', 'live']).default('mock'),
   QUIET_HOURS: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$/).default('22:00-07:00'),
@@ -89,10 +89,9 @@ const envSchema = z.object({
         ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: 'is required for live Discord mode' });
       }
     }
-    if (config.DISCORD_NOTIFICATION_TEMPLATES.length === 0) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['DISCORD_NOTIFICATION_TEMPLATES'], message: 'must enable at least one template for live Discord mode' });
+    if (!config.DISCORD_NOTIFICATION_TEMPLATES.includes('approved_message')) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['DISCORD_NOTIFICATION_TEMPLATES'], message: 'must enable approved_message for grant-bound Discord delivery' });
     }
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['DISCORD_CONNECTOR'], message: 'live Discord delivery is unavailable until its grant-bound dispatch path is implemented' });
   }
 });
 

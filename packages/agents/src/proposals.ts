@@ -26,3 +26,14 @@ export type ApprovalProposal = z.infer<typeof proposalSchema>;
 
 export const preparedActionSchema = proposalSchema.omit({ expiresAt: true, taskId: true, batchId: true }).strict();
 export const approvalRequestTtlMs = 15 * 60_000;
+
+/** Exact notification snapshot shown in the owner approval inbox and bound to one grant per item. */
+export const discordNotificationBatchSchema = z.object({
+  guildId: z.string().regex(/^\d{17,20}$/),
+  channelId: z.string().regex(/^\d{17,20}$/),
+  messages: z.array(z.object({
+    notificationId: uuid,
+    taskId: uuid,
+    body: z.string().trim().min(1).max(2000),
+  }).strict()).min(1).max(25),
+}).strict().refine((batch) => new Set(batch.messages.map((message) => message.notificationId)).size === batch.messages.length);

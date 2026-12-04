@@ -9,7 +9,7 @@ const MAX_REQUEST_TIMEOUT_MS = 30_000;
 const SNOWFLAKE = /^\d{17,20}$/;
 const TASK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export type DiscordNotificationTemplate = 'task_update' | 'review_reminder';
+export type DiscordNotificationTemplate = 'task_update' | 'review_reminder' | 'approved_message';
 
 export interface DiscordClientOptions {
   readonly token: string;
@@ -35,6 +35,7 @@ export type DiscordSendRequest = DiscordSendBase & (
       readonly assigneeAgentId: AgentId | null;
       readonly sourceUrl: string;
     }
+  | { readonly template: 'approved_message'; readonly content: string }
 );
 
 export interface DiscordSendResult {
@@ -83,6 +84,12 @@ function validSnowflake(value: string) {
 
 function renderContent(request: DiscordSendRequest, taskBoardUrl: string): string {
   if (!TASK_ID.test(request.taskId)) throw new DiscordClientError('Discord task ID is invalid');
+  if (request.template === 'approved_message') {
+    if (!request.content.trim() || request.content.length > MAX_CONTENT_LENGTH) {
+      throw new DiscordClientError('Discord approved message exceeded the content size limit');
+    }
+    return request.content;
+  }
   if (request.template === 'task_update') {
     if (!(TASK_STATUSES as readonly string[]).includes(request.status)) {
       throw new DiscordClientError('Discord task status is invalid');
@@ -159,7 +166,7 @@ export function createDiscordClient(options: DiscordClientOptions): DiscordClien
     throw new DiscordClientError('Discord dashboard URL configuration is invalid');
   }
   const taskBoardUrl = new URL('/clock-tower/tasks', dashboardOrigin.origin).toString();
-  if (options.enabledTemplates.some((template) => template !== 'task_update' && template !== 'review_reminder')) {
+  if (options.enabledTemplates.some((template) => template !== 'task_update' && template !== 'review_reminder' && template !== 'approved_message')) {
     throw new DiscordClientError('Discord notification template configuration is invalid');
   }
 
