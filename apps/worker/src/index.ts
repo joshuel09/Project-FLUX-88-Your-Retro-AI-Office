@@ -4,6 +4,7 @@
  * Redis is transport only; Postgres is always the system of record.
  */
 import { loadConfig } from '@flux88/config';
+import { createDiscordClient } from '@flux88/connectors';
 import { createDb } from '@flux88/db';
 
 import { MAX_PARALLEL_DEFAULT } from './constants.js';
@@ -13,6 +14,7 @@ import { createQueueBundle } from './queues/index.js';
 import { reconcile } from './reconcile.js';
 import { startOutboxDispatcher } from './outbox.js';
 import { startFeedbackReminderScheduler } from './connectors/reminders.js';
+import { startDiscordNotificationDispatcher } from './connectors/discord-notifications.js';
 import { assertWorkerDatabaseRole } from './worker-db-role.js';
 
 const config = loadConfig();
@@ -50,6 +52,13 @@ const reminderScheduler = config.DISCORD_NOTIFICATION_TEMPLATES.includes('review
       quietHours: config.QUIET_HOURS,
     }, () => console.error('[flux88-worker] reminder scheduling failed; retrying on next poll'))
   : null;
+const discordDispatcher = config.DISCORD_CONNECTOR === 'live'
+  ? startDiscordNotificationDispatcher(db, createDiscordClient({
+      token: config.DISCORD_BOT_TOKEN!, guildId: config.DISCORD_GUILD_ID!, channelId: config.DISCORD_CHANNEL_ID!,
+      dashboardUrl: config.WEB_URL, enabledTemplates: config.DISCORD_NOTIFICATION_TEMPLATES,
+    }), { guildId: config.DISCORD_GUILD_ID!, channelId: config.DISCORD_CHANNEL_ID! },
+    () => console.error('[flux88-worker] Discord notification polling failed; retrying on next poll'))
+  : null;
 console.log(
   `[flux88-worker] booted (mock LLM: ${config.MOCK_LLM}, concurrency: ${concurrency}, reconciled: ${resumed})`,
 );
@@ -57,6 +66,6 @@ console.log(
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
     console.log(`[flux88-worker] ${signal} received, shutting down`);
-    void Promise.all([dispatcher.close(), reminderScheduler?.close(), bundle.close()]).finally(() => process.exit(0));
+    void Promise.all([dispatcher.close(), reminderScheduler?.close(), discordDispatcher?.close(), bundle.close()]).finally(() => process.exit(0));
   });
 }

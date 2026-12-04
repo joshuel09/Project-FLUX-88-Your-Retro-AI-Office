@@ -5,8 +5,9 @@ import { z } from 'zod';
 import { AGENT_IDS } from '@flux88/core';
 import type { Db } from '@flux88/db';
 import {
-  createApprovalRequest, decideApproval, getApproval, listApprovals, proposalSchema, reauthenticateOwner,
+  createApprovalRequest, decideApproval, getApproval, listApprovals, proposalSchema, queueApprovedDiscordNotificationBatch, reauthenticateOwner,
 } from '../policy/approvals.js';
+import { prepareDiscordNotificationBatch } from '../policy/discord-notification-approvals.js';
 import { emitEvent } from '../events.js';
 
 const createSchema = proposalSchema.extend({ requestingAgentId: z.enum(AGENT_IDS).optional() }).strict();
@@ -14,7 +15,7 @@ const decisionSchema = z.object({ password: z.string().min(1).max(256), reason: 
 const statusSchema = z.enum(['pending', 'approved', 'rejected', 'expired']);
 
 /** Mounted only under the authenticated-owner API; consumption is never an HTTP endpoint. */
-export function approvalRoutes(db: Db) {
+export function approvalRoutes(db: Db, discordDestination?: { guildId?: string; channelId?: string }) {
   const app = new Hono<{ Variables: { sessionId: string } }>();
   app.use(bodyLimit({ maxSize: 131_072 }));
   app.get('/', async (c) => {
@@ -32,6 +33,21 @@ export function approvalRoutes(db: Db) {
     emitEvent({ channel: 'approval', data: { id: result.value.id, status: result.value.status } });
     return c.json(result.value, 201);
   });
+  app.post('/discord-batches', async (c) => {
+    const input = z.object({ notificationIds: z.array(z.string().uuid()).min(1).max(25) }).strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: { code: 'invalid_input', message: 'Invalid notification batch' } }, 400);
+    if (!discordDestination?.guildId || !discordDestination.channelId) {
+      return c.json({ error: { code: 'connector_unavailable', message: 'Discord destination is not configured' } }, 409);
+    }
+    const result = await prepareDiscordNotificationBatch(db, input.data.notificationIds, {
+      guildId: discordDestination.guildId, channelId: discordDestination.channelId,
+    });
+    if (!result.ok) return c.json({ error: { code: result.code, message: 'Discord notification batch refused' } },
+      result.code === 'permission_denied' ? 403 : result.code === 'conflict' ? 409 : 400);
+    emitEvent({ channel: 'approval', data: { id: result.value.request.id, status: result.value.request.status } });
+    return c.json(result.value.request, 201);
+  });
   app.get('/:id', async (c) => {
     const request = await getApproval(db, c.req.param('id'));
     return request ? c.json(request) : c.json({ error: { code: 'not_found', message: 'Unknown approval' } }, 404);
@@ -46,8 +62,14 @@ export function approvalRoutes(db: Db) {
       if (!proof.ok) return c.json({ error: { code: 'auth_failed', message: 'Authentication failed' } }, 401);
       const result = await decideApproval(db, proof.value, c.req.param('id'), decision, body.data.reason ?? '');
       if (!result.ok) return c.json({ error: { code: result.code, message: 'Approval decision refused' } }, result.code === 'auth_failed' ? 401 : result.code === 'not_found' ? 404 : 409);
+      let outboxIds: string[] | null = null;
+      if (decision === 'approve' && result.value.request.actionType === 'external_communication' && result.value.request.batchId) {
+        const queued = await queueApprovedDiscordNotificationBatch(db, result.value.request.id);
+        if (!queued.ok) return c.json({ error: { code: queued.code, message: 'Approved Discord batch could not be queued' } }, 409);
+        outboxIds = queued.value.outboxIds;
+      }
       emitEvent({ channel: 'approval', data: { id: result.value.request.id, status: result.value.request.status } });
-      return c.json({ request: result.value.request, grantId: result.value.grant?.id ?? null });
+      return c.json({ request: result.value.request, grantId: outboxIds === null ? result.value.grant?.id ?? null : null, outboxIds });
     });
   }
   return app;

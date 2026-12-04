@@ -200,11 +200,16 @@ export const approvalGrants = pgTable(
     approvalRequestId: uuid('approval_request_id')
       .notNull()
       .references(() => approvalRequests.id),
+    /** Discord batches mint one independent capability for each exact message. */
+    batchMessageId: uuid('batch_message_id'),
     consumedAt: timestamp('consumed_at', { withTimezone: true }),
     consumedByRunId: uuid('consumed_by_run_id'),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex('approval_grants_request_idx').on(t.approvalRequestId)],
+  (t) => [
+    uniqueIndex('approval_grants_request_idx').on(t.approvalRequestId).where(isNull(t.batchMessageId)),
+    uniqueIndex('approval_grants_batch_message_idx').on(t.approvalRequestId, t.batchMessageId).where(isNotNull(t.batchMessageId)),
+  ],
 );
 
 export const memoryEntries = pgTable(
@@ -352,6 +357,7 @@ export const notifications = pgTable(
     deliveryAttempts: integer('delivery_attempts').notNull().default(0),
     lastAttemptAt: timestamp('last_attempt_at', { withTimezone: true }),
     sentAt: timestamp('sent_at', { withTimezone: true }),
+    deliveryProviderId: text('delivery_provider_id'),
     createdAt: createdAt(),
   },
   (t) => [

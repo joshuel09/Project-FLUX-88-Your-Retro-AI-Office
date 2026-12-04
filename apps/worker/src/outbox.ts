@@ -1,6 +1,6 @@
 /** T041: durable, mock-only delivery. The worker never mints or consumes grants. */
 import { createHash } from 'node:crypto';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { policyConfigSchema } from '@flux88/agents';
 import { mockTargetStateHash, schema, type Db } from '@flux88/db';
 
@@ -44,7 +44,7 @@ export async function dispatchNextOutbox(db: Db, execute: MockExecutor = execute
     // Restrict every pooled transaction, without changing other worker sessions.
     await tx.execute(sql`SET LOCAL ROLE flux88_worker`);
     const [delivery] = await tx.select().from(outbox).where(and(
-      eq(outbox.status, 'pending'),
+      eq(outbox.status, 'pending'), inArray(outbox.connector, ['mock', 'github', 'trello']),
       sql`${outbox.attempts} < ${OUTBOX_MAX_ATTEMPTS}`,
       // Persisted exponential backoff: 1s then 2s. Restarts do not reset retries.
       sql`(${outbox.attempts} = 0 OR ${outbox.updatedAt} <= clock_timestamp() - make_interval(secs => power(2, ${outbox.attempts} - 1)::integer))`,

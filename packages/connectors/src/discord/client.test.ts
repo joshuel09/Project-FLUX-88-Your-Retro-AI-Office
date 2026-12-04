@@ -18,7 +18,7 @@ const success = () => new Response(JSON.stringify({
   channel_id: channelId,
   timestamp: '2026-11-29T00:00:00.000Z',
 }), { status: 200, headers: { 'content-type': 'application/json' } });
-const makeClient = (fetcher: typeof fetch, enabledTemplates: readonly ('task_update' | 'review_reminder')[] = ['task_update', 'review_reminder']) =>
+const makeClient = (fetcher: typeof fetch, enabledTemplates: readonly ('task_update' | 'review_reminder' | 'approved_message')[] = ['task_update', 'review_reminder', 'approved_message']) =>
   createDiscordClient({ token: 'test-token', guildId, channelId, dashboardUrl: 'https://office.example', enabledTemplates, fetch: fetcher });
 const request = (extra: Record<string, unknown> = {}) => ({
   guildId,
@@ -75,6 +75,21 @@ describe('Discord outbound client', () => {
     const body = JSON.parse(String(fetcher.mock.calls[0]![1]?.body));
     expect(body.content).toBe(`GitHub review feedback is waiting on task ${taskId}. Current assignee: eleven. Review: https://github.com/owner/repo/pull/42#review-1. Task board: https://office.example/clock-tower/tasks`);
     expect(body.allowed_mentions).toEqual({ parse: [] });
+  });
+
+  it('sends the exact already-approved bounded message with mentions disabled', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(success());
+    const discord = makeClient(fetcher);
+    const content = 'Exact owner-approved body. @everyone';
+
+    await discord.send(request({ template: 'approved_message', content }));
+
+    const body = JSON.parse(String(fetcher.mock.calls[0]![1]?.body));
+    expect(body.content).toBe(content);
+    expect(body.allowed_mentions).toEqual({ parse: [] });
+    await expect(discord.send(request({ template: 'approved_message', content: 'x'.repeat(2001) })))
+      .rejects.toThrow(/size limit/i);
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
   it('rejects invalid template fields, unsafe source URLs, and expired deadlines before transport', async () => {

@@ -79,13 +79,13 @@ describe('GitHub and Discord configuration', () => {
       DISCORD_OWNER_USER_ID: '12345678901234567',
       DISCORD_GUILD_ID: '22345678901234567',
       DISCORD_CHANNEL_ID: '32345678901234567',
-      DISCORD_NOTIFICATION_TEMPLATES: 'task_update, review_reminder',
+      DISCORD_NOTIFICATION_TEMPLATES: 'task_update, review_reminder, approved_message',
     })).toMatchObject({
       GITHUB_REPOSITORIES: ['owner/repo', 'second/project'],
       DISCORD_OWNER_USER_ID: '12345678901234567',
       DISCORD_GUILD_ID: '22345678901234567',
       DISCORD_CHANNEL_ID: '32345678901234567',
-      DISCORD_NOTIFICATION_TEMPLATES: ['task_update', 'review_reminder'],
+      DISCORD_NOTIFICATION_TEMPLATES: ['task_update', 'review_reminder', 'approved_message'],
     });
   });
 
@@ -120,7 +120,7 @@ describe('GitHub and Discord configuration', () => {
     expect(discordError).not.toContain(discordSecret);
   });
 
-  it('keeps live providers disabled until their end-to-end paths are implemented', () => {
+  it('keeps live GitHub disabled until its write and sync paths are implemented', () => {
     expect(() => loadConfig({
       GITHUB_CONNECTOR: 'live',
       GITHUB_TOKEN: 'test-github-token',
@@ -133,6 +133,14 @@ describe('GitHub and Discord configuration', () => {
       DISCORD_GUILD_ID: '22345678901234567',
       DISCORD_CHANNEL_ID: '32345678901234567',
       DISCORD_NOTIFICATION_TEMPLATES: 'task_update',
-    })).toThrow(/DISCORD_CONNECTOR/);
+    })).toThrow(/DISCORD_NOTIFICATION_TEMPLATES/);
+  });
+
+  it('allows live Discord only with credentials, a fixed destination, and approved messages enabled', () => {
+    expect(loadConfig({
+      DISCORD_CONNECTOR: 'live', DISCORD_BOT_TOKEN: 'test-discord-token',
+      DISCORD_OWNER_USER_ID: '12345678901234567', DISCORD_GUILD_ID: '22345678901234567',
+      DISCORD_CHANNEL_ID: '32345678901234567', DISCORD_NOTIFICATION_TEMPLATES: 'approved_message',
+    }).DISCORD_CONNECTOR).toBe('live');
   });
 });
