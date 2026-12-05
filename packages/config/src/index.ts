@@ -44,6 +44,7 @@ const envSchema = z.object({
   GITHUB_REPOSITORIES: commaSeparated(z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/)),
   DISCORD_CONNECTOR: z.enum(['mock', 'live']).default('mock'),
   DISCORD_BOT_TOKEN: optionalText,
+  DISCORD_APPLICATION_PUBLIC_KEY: z.preprocess((value) => value === '' ? undefined : value, z.string().regex(/^[0-9a-fA-F]{64}$/).optional()),
   DISCORD_OWNER_USER_ID: z.preprocess((value) => value === '' ? undefined : value, discordSnowflake.optional()),
   DISCORD_GUILD_ID: z.preprocess((value) => value === '' ? undefined : value, discordSnowflake.optional()),
   DISCORD_CHANNEL_ID: z.preprocess((value) => value === '' ? undefined : value, discordSnowflake.optional()),

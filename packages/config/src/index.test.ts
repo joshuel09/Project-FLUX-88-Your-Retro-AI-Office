@@ -89,6 +89,13 @@ describe('GitHub and Discord configuration', () => {
     });
   });
 
+  it('accepts only a 32-byte Discord application public key', () => {
+    expect(loadConfig({ DISCORD_APPLICATION_PUBLIC_KEY: 'a'.repeat(64) }).DISCORD_APPLICATION_PUBLIC_KEY)
+      .toBe('a'.repeat(64));
+    expect(() => loadConfig({ DISCORD_APPLICATION_PUBLIC_KEY: 'bad-key' }))
+      .toThrow(/DISCORD_APPLICATION_PUBLIC_KEY/);
+  });
+
   it('reports invalid connector fields without echoing credentials', () => {
     const githubSecret = 'github-secret-must-not-appear';
     const discordSecret = 'discord-secret-must-not-appear';
