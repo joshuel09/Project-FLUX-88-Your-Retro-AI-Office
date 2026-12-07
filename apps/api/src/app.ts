@@ -21,6 +21,7 @@ import { integrationRoutes } from './routes/integrations.js';
 import { memoryRoutes } from './routes/memory.js';
 import { notificationRoutes } from './routes/notifications.js';
 import { tasksRoutes } from './routes/tasks.js';
+import { discordInteractionRoutes } from './routes/discord-interactions.js';
 
 export interface AppDeps {
   config?: AppConfig;
@@ -51,6 +52,7 @@ export function createApp(deps: AppDeps = {}) {
 
   app.route('/api/v1/auth', authRoutes(db));
   app.route('/api/v1/agent', agentApiRoutes(db));
+  app.route('/api/v1/discord', discordInteractionRoutes(db, config));
 
   const protectedApi = new Hono();
   protectedApi.use(requireOwner(db));

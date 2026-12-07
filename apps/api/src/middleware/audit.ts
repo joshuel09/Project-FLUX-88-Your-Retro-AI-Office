@@ -16,6 +16,7 @@ export function auditMutations(db: Db): MiddlewareHandler {
     if (!MUTATING.has(c.req.method)) return;
     if (c.res.status >= 400) return;
     if (c.req.path.startsWith('/api/v1/auth')) return; // auth routes write their own events
+    if (c.req.path === '/api/v1/discord/interactions') return; // connector events use verified Discord identity, not an owner session
     const agentId = (c as Context<{ Variables: { agentId?: string } }>).get('agentId');
     await writeAudit(db, {
       actorType: agentId ? 'agent' : 'owner',
