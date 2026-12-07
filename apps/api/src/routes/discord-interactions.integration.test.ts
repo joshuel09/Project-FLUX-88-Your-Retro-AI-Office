@@ -1,5 +1,5 @@
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '@flux88/config';
 import { schema } from '@flux88/db';
@@ -77,15 +77,20 @@ describe('T012 Discord interactions endpoint', () => {
 
   it('rejects wrong owner, guild, or channel without changing task state', async () => {
     const [task] = await connection.db.insert(schema.tasks).values({ title: 'Keep this task ready', creator: 'owner', status: 'ready' }).returning();
+    const interactionIds: string[] = [];
     for (const identity of [{ userId: '42345678901234567' }, { guildId: '52345678901234567' }, { channelId: '62345678901234567' }]) {
-      const response = await send(interaction(taskCommand('pause', task!.id), identity));
+      const body = interaction(taskCommand('pause', task!.id), identity);
+      interactionIds.push(body.id);
+      const response = await send(body);
       expect(response.status).toBe(200);
       expect((await response.json() as { data: { flags: number } }).data.flags).toBe(64);
     }
     const [saved] = await connection.db.select().from(schema.tasks).where(eq(schema.tasks.id, task!.id));
     expect(saved?.status).toBe('ready');
     expect(await connection.db.select().from(schema.discordInteractions)).toHaveLength(0);
-    expect(await connection.db.select().from(schema.auditEvents).where(eq(schema.auditEvents.action, 'discord.interaction_rejected'))).toHaveLength(3);
+    expect(await connection.db.select().from(schema.auditEvents).where(and(
+      eq(schema.auditEvents.action, 'discord.interaction_rejected'), inArray(schema.auditEvents.targetId, interactionIds),
+    ))).toHaveLength(3);
   });
 
   it('runs an owner task command once and no-ops a repeated interaction ID', async () => {
