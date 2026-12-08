@@ -147,11 +147,11 @@ export function discordInteractionRoutes(db: Db, config: DiscordConfig) {
           (decision === 'reject' && typeof reason === 'string' && reason.length > 1000)) {
           content = 'Invalid approval decision.';
         } else {
-          const authorization = await reauthenticateDiscordOwner(db, userId ?? '', ownerId);
+          const authorization = await reauthenticateDiscordOwner(db, userId ?? '', ownerId, id, approvalId, decision);
           if (!authorization.ok) {
             content = 'This interaction is not authorized.';
           } else {
-            const result = await decideApproval(db, authorization.value, approvalId, decision, rejectReason);
+            const result = await decideApproval(db, authorization.value, approvalId, decision, rejectReason, id);
             if (!result.ok) {
               content = result.code === 'expired' ? 'This approval has expired.'
                 : result.code === 'not_found' ? 'Approval not found.' : 'This approval could not be decided.';

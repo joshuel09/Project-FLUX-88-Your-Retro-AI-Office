@@ -106,15 +106,25 @@ describe('immutable approval lifecycle', () => {
 
   it('uses the configured Discord owner proof with the same exact-request decision service', async () => {
     const row = await request();
-    expect(await reauthenticateDiscordOwner(db, '42345678901234567', '12345678901234567'))
+    const interactionId = '92345678901234567';
+    expect(await reauthenticateDiscordOwner(db, '42345678901234567', '12345678901234567', interactionId, row.id, 'approve'))
       .toMatchObject({ ok: false, code: 'auth_failed' });
-    const authorization = value(await reauthenticateDiscordOwner(db, '12345678901234567', '12345678901234567'));
-    const decided = value(await decideApproval(db, authorization, row.id, 'approve'));
+    const mismatchedRequest = value(await reauthenticateDiscordOwner(db, '12345678901234567', '12345678901234567', interactionId, row.id, 'approve'));
+    expect(await decideApproval(db, mismatchedRequest, randomUUID(), 'approve', '', interactionId)).toMatchObject({ ok: false, code: 'auth_failed' });
+    const mismatchedInteraction = value(await reauthenticateDiscordOwner(db, '12345678901234567', '12345678901234567', interactionId, row.id, 'approve'));
+    expect(await decideApproval(db, mismatchedInteraction, row.id, 'approve', '', '82345678901234567'))
+      .toMatchObject({ ok: false, code: 'auth_failed' });
+    const mismatchedDecision = value(await reauthenticateDiscordOwner(db, '12345678901234567', '12345678901234567', interactionId, row.id, 'approve'));
+    expect(await decideApproval(db, mismatchedDecision, row.id, 'reject', 'Declined', interactionId))
+      .toMatchObject({ ok: false, code: 'auth_failed' });
+    expect((await db.select().from(schema.approvalRequests).where(eq(schema.approvalRequests.id, row.id)))[0]?.status).toBe('pending');
+    const authorization = value(await reauthenticateDiscordOwner(db, '12345678901234567', '12345678901234567', interactionId, row.id, 'approve'));
+    const decided = value(await decideApproval(db, authorization, row.id, 'approve', '', interactionId));
     expect(decided.request).toMatchObject({ id: row.id, status: 'approved', decidedBy: 'owner' });
     expect(decided.grants).toHaveLength(1);
     expect(await db.select().from(schema.approvalGrants).where(eq(schema.approvalGrants.approvalRequestId, row.id)))
       .toHaveLength(1);
-    expect(await decideApproval(db, authorization, row.id, 'approve')).toMatchObject({ ok: false, code: 'auth_failed' });
+    expect(await decideApproval(db, authorization, row.id, 'approve', '', interactionId)).toMatchObject({ ok: false, code: 'auth_failed' });
   });
 
   it('mints one grant for concurrent approvals; conflicting decisions cannot rewrite history', async () => {

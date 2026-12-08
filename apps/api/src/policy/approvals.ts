@@ -104,7 +104,7 @@ const proofBrand: unique symbol = Symbol('owner-authorization');
 export type OwnerAuthorization = { readonly [proofBrand]: true };
 type OwnerProof =
   | { kind: 'session'; sessionId: string; passwordHash: string; expiresAt: number }
-  | { kind: 'discord'; userId: string; configuredOwnerId: string; expiresAt: number };
+  | { kind: 'discord'; userId: string; configuredOwnerId: string; interactionId: string; approvalRequestId: string; decision: 'approve' | 'reject'; expiresAt: number };
 const proofs = new WeakMap<OwnerAuthorization, OwnerProof>();
 
 /** Fresh password verification plus current session, with serialized lockout accounting. */
@@ -135,15 +135,19 @@ export async function reauthenticateOwner(db: Db, sessionId: string, password: s
 }
 
 /** Discord signature and configured owner checks are performed by the interaction route before this proof is issued. */
-export async function reauthenticateDiscordOwner(db: Db, userId: string, configuredOwnerId: string): Promise<ApprovalResult<OwnerAuthorization>> {
-  if (!/^\d{17,20}$/.test(userId) || !/^\d{17,20}$/.test(configuredOwnerId) || userId !== configuredOwnerId) {
+export async function reauthenticateDiscordOwner(
+  db: Db, userId: string, configuredOwnerId: string, interactionId: string,
+  approvalRequestId: string, decision: 'approve' | 'reject',
+): Promise<ApprovalResult<OwnerAuthorization>> {
+  if (!/^\d{17,20}$/.test(userId) || !/^\d{17,20}$/.test(configuredOwnerId) || userId !== configuredOwnerId ||
+      !/^\d{17,20}$/.test(interactionId) || !uuid.safeParse(approvalRequestId).success || !['approve', 'reject'].includes(decision)) {
     return db.transaction(async (tx) => {
       await audit(tx, 'approval.reauth_failed', 'owner', 'system', { method: 'discord' });
       return { ok: false, code: 'auth_failed' };
     });
   }
   const proof: OwnerAuthorization = Object.freeze({ [proofBrand]: true as const });
-  proofs.set(proof, { kind: 'discord', userId, configuredOwnerId, expiresAt: Date.now() + PROOF_TTL_MS });
+  proofs.set(proof, { kind: 'discord', userId, configuredOwnerId, interactionId, approvalRequestId, decision, expiresAt: Date.now() + PROOF_TTL_MS });
   return { ok: true, value: proof };
 }
 
@@ -166,7 +170,7 @@ async function expirePending(tx: Tx, request: ApprovalRequest) {
   return true;
 }
 
-export async function decideApproval(db: Db, authorization: OwnerAuthorization, id: string, decision: 'approve' | 'reject', reason = ''):
+export async function decideApproval(db: Db, authorization: OwnerAuthorization, id: string, decision: 'approve' | 'reject', reason = '', interactionId?: string):
   Promise<ApprovalResult<{ request: ApprovalRequest; grant: ApprovalGrant | null; grants: ApprovalGrant[] }>> {
   const proof = proofs.get(authorization);
   proofs.delete(authorization); // A verification authorizes one decision attempt, including concurrent attempts.
@@ -182,7 +186,8 @@ export async function decideApproval(db: Db, authorization: OwnerAuthorization, 
       if (!session || session.expiresAt.getTime() <= Date.now() || !account || account.passwordHash !== proof.passwordHash ||
         (account.lockedUntil?.getTime() ?? 0) > Date.now() || proof.expiresAt <= Date.now()) return denied(tx, 'auth_failed');
       sessionExpiresAt = session.expiresAt.getTime();
-    } else if (proof.userId !== proof.configuredOwnerId || proof.expiresAt <= Date.now()) {
+    } else if (proof.userId !== proof.configuredOwnerId || proof.interactionId !== interactionId ||
+      proof.approvalRequestId !== id || proof.decision !== decision || proof.expiresAt <= Date.now()) {
       return denied(tx, 'auth_failed');
     }
     const [request] = await tx.select().from(requests).where(eq(requests.id, id)).for('update');

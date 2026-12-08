@@ -154,14 +154,39 @@ describe('Discord interactions endpoint', () => {
     expect(await getApproval(connection.db, request.id)).toMatchObject({ id: request.id, status: 'approved' });
     expect(await connection.db.select().from(schema.approvalGrants).where(eq(schema.approvalGrants.approvalRequestId, request.id))).toHaveLength(1);
     expect(JSON.stringify(responseBody)).not.toContain('grant');
+    expect(await connection.db.select().from(schema.auditEvents).where(and(
+      eq(schema.auditEvents.targetId, request.id), eq(schema.auditEvents.action, 'approval.approved'),
+    ))).toMatchObject([{ actorType: 'owner', payload: { method: 'discord' } }]);
   });
 
   it('does not change an approval when the supplied target request ID does not exist', async () => {
     const request = await approval();
     const response = await send(interaction(approvalCommand('approve', '00000000-0000-0000-0000-000000000000')));
+    expect(await response.json()).toMatchObject({ type: 4, data: { content: 'Approval not found.' } });
     expect(response.status).toBe(200);
-    expect(await getApproval(connection.db, request.id)).toMatchObject({ id: request.id, status: 'pending' });
+    const [stored] = await connection.db.select().from(schema.approvalRequests).where(eq(schema.approvalRequests.id, request.id));
+    expect(stored).toMatchObject({ id: request.id, status: 'pending' });
     expect(await connection.db.select().from(schema.approvalGrants).where(eq(schema.approvalGrants.approvalRequestId, request.id))).toHaveLength(0);
+  });
+
+  it('refuses a batch whose immutable target does not match its payload', async () => {
+    const requestResult = await createApprovalRequest(connection.db, { kind: 'owner' }, {
+      actionType: 'external_communication', batchId: randomUUID(),
+      actionPayload: { guildId, channelId, messages: [{ notificationId: randomUUID(), taskId: randomUUID(), body: 'Prepared message' }] },
+      targetResource: `discord:${guildId}:42345678901234567`, expectedImpact: 'Send the exact prepared message.',
+      risks: 'External communication.', expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+    });
+    if (!requestResult.ok) throw new Error(`approval creation failed: ${requestResult.code}`);
+    const request = requestResult.value;
+    const response = await send(interaction(approvalCommand('approve', request.id)));
+    expect(await response.json()).toMatchObject({ type: 4, data: { content: 'This approval could not be decided.' } });
+    const [stored] = await connection.db.select().from(schema.approvalRequests).where(eq(schema.approvalRequests.id, request.id));
+    expect(stored).toMatchObject({ id: request.id, status: 'pending' });
+    expect(await connection.db.select().from(schema.approvalGrants).where(eq(schema.approvalGrants.approvalRequestId, request.id))).toHaveLength(0);
+    expect(await connection.db.select().from(schema.outbox)).toHaveLength(0);
+    expect(await connection.db.select().from(schema.auditEvents).where(and(
+      eq(schema.auditEvents.targetId, request.id), eq(schema.auditEvents.action, 'approval.denied'),
+    ))).toMatchObject([{ payload: { code: 'invalid_input' } }]);
   });
 
   it('rejects the exact pending approval through the shared service without creating a grant', async () => {
@@ -194,9 +219,14 @@ describe('Discord interactions endpoint', () => {
     const request = await approval(2 * 60_000);
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(Date.now() + 3 * 60_000);
     const response = await send(interaction(approvalCommand('approve', request.id)));
+    expect(await response.json()).toMatchObject({ type: 4, data: { content: 'This approval has expired.' } });
     expect(response.status).toBe(200);
-    expect(await getApproval(connection.db, request.id)).toMatchObject({ id: request.id, status: 'expired' });
+    const [stored] = await connection.db.select().from(schema.approvalRequests).where(eq(schema.approvalRequests.id, request.id));
+    expect(stored).toMatchObject({ id: request.id, status: 'expired' });
     expect(await connection.db.select().from(schema.approvalGrants).where(eq(schema.approvalGrants.approvalRequestId, request.id))).toHaveLength(0);
+    expect(await connection.db.select().from(schema.auditEvents).where(and(
+      eq(schema.auditEvents.targetId, request.id), eq(schema.auditEvents.action, 'approval.expired'),
+    ))).toHaveLength(1);
     vi.useRealTimers();
   });
 
@@ -206,6 +236,8 @@ describe('Discord interactions endpoint', () => {
     await send(body);
     const repeated = await send(body);
     expect(await repeated.json()).toMatchObject({ type: 4, data: { content: 'This interaction was already handled.' } });
+    const retried = await send(interaction(approvalCommand('approve', request.id)));
+    expect(await retried.json()).toMatchObject({ type: 4, data: { content: 'Approval approved.' } });
     expect(await connection.db.select().from(schema.approvalGrants).where(eq(schema.approvalGrants.approvalRequestId, request.id))).toHaveLength(1);
   });
 
@@ -218,9 +250,9 @@ describe('Discord interactions endpoint', () => {
   });
 
   it('creates no Discord authorization when the verified identity is not the configured owner', async () => {
-    const result = await reauthenticateDiscordOwner(connection.db, '42345678901234567', ownerId);
-    expect(result).toMatchObject({ ok: false, code: 'auth_failed' });
     const request = await approval();
+    const result = await reauthenticateDiscordOwner(connection.db, '42345678901234567', ownerId, '92345678901234567', request.id, 'approve');
+    expect(result).toMatchObject({ ok: false, code: 'auth_failed' });
     expect(await getApproval(connection.db, request.id)).toMatchObject({ id: request.id, status: 'pending' });
   });
 });

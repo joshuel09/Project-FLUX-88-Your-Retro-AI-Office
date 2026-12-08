@@ -7,7 +7,7 @@ Let the configured Discord owner approve or reject one exact pending approval re
 ## Scope
 
 - Add `/approval approve <approval_id>` and `/approval reject <approval_id> <reason>` interaction handling.
-- Issue a short-lived, single-use owner authorization only after the route has verified the Discord signature, configured owner, guild, and channel.
+- Issue a short-lived, single-use owner authorization only after the route has verified the Discord signature, configured owner, guild, and channel; bind the proof to the signed interaction ID, approval request ID, and decision.
 - Call `decideApproval` for all state changes. The interaction route must not access grant records or grant handles directly.
 - For approved notification batches, use the existing idempotent batch queue service, matching the authenticated approvals API.
 - Keep replies ephemeral, bounded, and free of grant identifiers or interaction tokens.
