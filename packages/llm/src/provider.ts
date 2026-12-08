@@ -4,6 +4,10 @@
  * interface. Callers never import a concrete provider directly.
  */
 
+export const FEEDBACK_DRAFTS_REQUEST_MARKER = 'FLUX88_FEEDBACK_DRAFTS_REQUEST';
+export const FEEDBACK_DRAFTS_SOURCE_IDS_PREFIX = 'FLUX88_FEEDBACK_SOURCE_IDS:';
+export const FEEDBACK_DRAFTS_OUTPUT_PREFIX = 'FLUX88_DRAFTS_JSON:';
+
 export interface LLMUsage {
   inputTokens: number;
   outputTokens: number;

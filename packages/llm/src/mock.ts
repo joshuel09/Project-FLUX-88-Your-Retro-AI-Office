@@ -6,7 +6,15 @@
  */
 import type { AgentId } from '@flux88/core';
 
-import type { CompletionRequest, CompletionResult, LLMProvider, LLMUsage } from './provider.js';
+import {
+  FEEDBACK_DRAFTS_OUTPUT_PREFIX,
+  FEEDBACK_DRAFTS_REQUEST_MARKER,
+  FEEDBACK_DRAFTS_SOURCE_IDS_PREFIX,
+  type CompletionRequest,
+  type CompletionResult,
+  type LLMProvider,
+  type LLMUsage,
+} from './provider.js';
 
 /** Prompt prefix the DOC orchestrator uses to request a decomposition plan. */
 export const DECOMPOSE_PREFIX = 'DECOMPOSE:';
@@ -92,6 +100,20 @@ export class MockProvider implements LLMProvider {
         content,
         usage: { inputTokens: estimateTokens(request.prompt), outputTokens: 10_000_000, costCents: 10_000 },
       };
+    }
+
+    const draftMarker = request.prompt.indexOf(FEEDBACK_DRAFTS_REQUEST_MARKER);
+    if (draftMarker >= 0) {
+      const sourceLine = request.prompt.slice(draftMarker).split('\n')
+        .find((line) => line.startsWith(FEEDBACK_DRAFTS_SOURCE_IDS_PREFIX));
+      const feedbackIds = sourceLine?.slice(FEEDBACK_DRAFTS_SOURCE_IDS_PREFIX.length).split(',') ?? [];
+      if (feedbackIds.length > 0 && feedbackIds.length <= 5 && feedbackIds.every((id) => /^[0-9a-f-]{36}$/i.test(id))) {
+        const content = FEEDBACK_DRAFTS_OUTPUT_PREFIX + JSON.stringify({ drafts: feedbackIds.map((feedbackId) => ({
+          feedbackId, type: 'response', title: 'Review response draft',
+          content: 'Thank you for sharing this review feedback. We will verify the reported behavior.',
+        })) });
+        return { content, usage: usageFor(request.prompt, content) };
+      }
     }
 
     const content = `MOCK(${request.agentId}): completed — ${request.prompt.slice(0, 160)}`;
