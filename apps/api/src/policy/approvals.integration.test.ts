@@ -12,7 +12,7 @@ import { evaluateAndAuditPolicy } from './engine.js';
 import {
   approvalBinding, consumeApprovalGrant, createApprovalRequest, decideApproval, getApproval, stateHash,
   listApprovals, loadApprovalGrant, prepareAgentConfigChange, queueApprovedDiscordNotificationBatch,
-  reauthenticateOwner,
+  reauthenticateDiscordOwner, reauthenticateOwner,
   type ApprovalGrant, type ApprovalRequest, type ApprovalResult, type OwnerAuthorization,
 } from './approvals.js';
 
@@ -101,6 +101,19 @@ describe('immutable approval lifecycle', () => {
     expect(await decideApproval(db, {} as OwnerAuthorization, row.id, 'approve')).toMatchObject({ ok: false, code: 'auth_failed' });
     const authorization = await proof();
     expect((await decideApproval(db, authorization, row.id, 'approve')).ok).toBe(true);
+    expect(await decideApproval(db, authorization, row.id, 'approve')).toMatchObject({ ok: false, code: 'auth_failed' });
+  });
+
+  it('uses the configured Discord owner proof with the same exact-request decision service', async () => {
+    const row = await request();
+    expect(await reauthenticateDiscordOwner(db, '42345678901234567', '12345678901234567'))
+      .toMatchObject({ ok: false, code: 'auth_failed' });
+    const authorization = value(await reauthenticateDiscordOwner(db, '12345678901234567', '12345678901234567'));
+    const decided = value(await decideApproval(db, authorization, row.id, 'approve'));
+    expect(decided.request).toMatchObject({ id: row.id, status: 'approved', decidedBy: 'owner' });
+    expect(decided.grants).toHaveLength(1);
+    expect(await db.select().from(schema.approvalGrants).where(eq(schema.approvalGrants.approvalRequestId, row.id)))
+      .toHaveLength(1);
     expect(await decideApproval(db, authorization, row.id, 'approve')).toMatchObject({ ok: false, code: 'auth_failed' });
   });
 

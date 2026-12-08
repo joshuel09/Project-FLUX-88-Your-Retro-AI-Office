@@ -7,7 +7,7 @@ import { eq } from 'drizzle-orm';
 import { getTask, schema, transitionTask, writeAudit, type Db } from '@flux88/db';
 import type { AppConfig } from '@flux88/config';
 import { emitEvent } from '../events.js';
-import { getApproval } from '../policy/approvals.js';
+import { decideApproval, getApproval, queueApprovedDiscordNotificationBatch, reauthenticateDiscordOwner } from '../policy/approvals.js';
 import { verifyDiscordSignature } from '../integrations/discord-signature.js';
 
 const snowflake = z.string().regex(/^\d{17,20}$/);
@@ -134,6 +134,39 @@ export function discordInteractionRoutes(db: Db, config: DiscordConfig) {
       } else if (data.name === 'approval' && subcommand?.name === 'status' && approvalOption?.success) {
         const approval = await getApproval(db, approvalOption.data);
         content = approval ? `Approval ${approval.id}: ${approval.status}.` : 'Approval not found.';
+      } else if (data.name === 'approval' && (subcommand?.name === 'approve' || subcommand?.name === 'reject')) {
+        const decision = subcommand.name;
+        const approvalId = options.find((option) => option.name === 'approval_id')?.value;
+        const reason = options.find((option) => option.name === 'reason')?.value;
+        const rejectReason = typeof reason === 'string' ? reason : '';
+        const validOptions = decision === 'approve'
+          ? options.length === 1 && options[0]?.name === 'approval_id'
+          : options.length === 2 && options.some((option) => option.name === 'approval_id') &&
+            options.some((option) => option.name === 'reason') && typeof reason === 'string' && reason.trim().length > 0;
+        if (!validOptions || typeof approvalId !== 'string' || !taskIdSchema.safeParse(approvalId).success ||
+          (decision === 'reject' && typeof reason === 'string' && reason.length > 1000)) {
+          content = 'Invalid approval decision.';
+        } else {
+          const authorization = await reauthenticateDiscordOwner(db, userId ?? '', ownerId);
+          if (!authorization.ok) {
+            content = 'This interaction is not authorized.';
+          } else {
+            const result = await decideApproval(db, authorization.value, approvalId, decision, rejectReason);
+            if (!result.ok) {
+              content = result.code === 'expired' ? 'This approval has expired.'
+                : result.code === 'not_found' ? 'Approval not found.' : 'This approval could not be decided.';
+            } else {
+              let queueFailed = false;
+              if (decision === 'approve' && result.value.request.actionType === 'external_communication' && result.value.request.batchId) {
+                const queued = await queueApprovedDiscordNotificationBatch(db, result.value.request.id);
+                queueFailed = !queued.ok;
+              }
+              emitEvent({ channel: 'approval', data: { id: result.value.request.id, status: result.value.request.status } });
+              content = queueFailed ? 'Approval saved, but its notification batch could not be queued.'
+                : `Approval ${decision === 'approve' ? 'approved' : 'rejected'}.`;
+            }
+          }
+        }
       } else {
         await db.update(schema.discordInteractions).set({ state: 'failed', updatedAt: new Date() })
           .where(eq(schema.discordInteractions.id, claimed.id));

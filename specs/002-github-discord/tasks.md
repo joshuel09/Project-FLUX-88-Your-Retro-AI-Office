@@ -43,7 +43,7 @@
 
 - [x] T011 [P] [US3] Verify Discord Ed25519 signatures over raw request bytes and enforce a five-minute timestamp freshness window in `apps/api/src/integrations/discord-signature.ts`; test valid, tampered-body, missing-header, stale, and replay cases (FR-P3-006, FR-P3-007).
 - [x] T012 [US3] Add an interaction route that checks configured guild/channel/owner identity, deduplicates interaction IDs, and delegates command parsing to existing task/approval services in `apps/api/src/routes/discord-interactions.ts`; cover unauthorized and valid requests in integration tests (FR-P3-004, FR-P3-006, FR-P3-007).
-- [ ] T013 [US3] Ensure Discord approval actions call the existing exact-request approval service and never mint or consume grants in the connector; test expired, wrong-target, duplicate, and unauthorized requests in `apps/api/src/policy/approvals.integration.test.ts` (FR-P3-007, FR-P3-008).
+- [x] T013 [US3] Ensure Discord approval actions call the existing exact-request approval service and never mint or consume grants in the connector; test expired, wrong-target, duplicate, and unauthorized requests in `apps/api/src/policy/approvals.integration.test.ts` (FR-P3-007, FR-P3-008).
 
 ## Phase 5: US4 — Prepare safe response drafts (Priority: P3)
 

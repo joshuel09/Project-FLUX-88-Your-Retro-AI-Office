@@ -1,10 +1,12 @@
-import { generateKeyPairSync, sign } from 'node:crypto';
+import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { and, eq, inArray, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '@flux88/config';
 import { schema } from '@flux88/db';
 import { connectTestDb, TEST_DATABASE_URL, truncateMutableTables } from '@flux88/db/testing';
 import { createApp } from '../app.js';
+import { createApprovalRequest, getApproval, reauthenticateDiscordOwner } from '../policy/approvals.js';
+import { prepareDiscordNotificationBatch } from '../policy/discord-notification-approvals.js';
 
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 const applicationPublicKey = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
@@ -49,11 +51,28 @@ function taskCommand(subcommand: 'status' | 'pause', taskId: string) {
     options: [{ type: 3, name: 'task_id', value: taskId }] }] };
 }
 
+function approvalCommand(decision: 'approve' | 'reject', approvalId: string, reason = 'Declined from Discord') {
+  return { name: 'approval', options: [{ type: 1, name: decision,
+    options: [{ type: 3, name: 'approval_id', value: approvalId },
+      ...(decision === 'reject' ? [{ type: 3, name: 'reason', value: reason }] : [])] }] };
+}
+
+async function approval(expiresInMs = 5 * 60_000) {
+  const result = await createApprovalRequest(connection.db, { kind: 'owner' }, {
+    actionType: 'external_communication', actionPayload: { message: 'Prepared message only' },
+    targetResource: `discord:${guildId}:${channelId}`, expectedImpact: 'Send this prepared message.',
+    risks: 'External communication.', expiresAt: new Date(Date.now() + expiresInMs).toISOString(),
+  });
+  if (!result.ok) throw new Error(`approval creation failed: ${result.code}`);
+  return result.value;
+}
+
 beforeAll(async () => { await connection.db.execute(sql`SELECT 1`); });
 beforeEach(async () => { await truncateMutableTables(connection.db); });
+afterEach(() => { vi.useRealTimers(); });
 afterAll(async () => { await connection.client.end(); });
 
-describe('T012 Discord interactions endpoint', () => {
+describe('Discord interactions endpoint', () => {
   it('answers a correctly signed Discord PING without requiring an owner identity', async () => {
     const response = await send({ id: 'interaction-ping', type: 1, token: 'not-persisted' });
     expect(response.status).toBe(200);
@@ -123,5 +142,85 @@ describe('T012 Discord interactions endpoint', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ type: 4, data: { flags: 64, content: 'Approval not found.' } });
     expect((await connection.db.select().from(schema.discordInteractions))[0]?.state).toBe('completed');
+  });
+
+  it('decides the exact pending approval through the shared service without exposing a grant', async () => {
+    const request = await approval();
+    const body = interaction(approvalCommand('approve', request.id));
+    const response = await send(body);
+    const responseBody = await response.json();
+    expect(response.status).toBe(200);
+    expect(responseBody).toMatchObject({ type: 4, data: { flags: 64, content: 'Approval approved.' } });
+    expect(await getApproval(connection.db, request.id)).toMatchObject({ id: request.id, status: 'approved' });
+    expect(await connection.db.select().from(schema.approvalGrants).where(eq(schema.approvalGrants.approvalRequestId, request.id))).toHaveLength(1);
+    expect(JSON.stringify(responseBody)).not.toContain('grant');
+  });
+
+  it('does not change an approval when the supplied target request ID does not exist', async () => {
+    const request = await approval();
+    const response = await send(interaction(approvalCommand('approve', '00000000-0000-0000-0000-000000000000')));
+    expect(response.status).toBe(200);
+    expect(await getApproval(connection.db, request.id)).toMatchObject({ id: request.id, status: 'pending' });
+    expect(await connection.db.select().from(schema.approvalGrants).where(eq(schema.approvalGrants.approvalRequestId, request.id))).toHaveLength(0);
+  });
+
+  it('rejects the exact pending approval through the shared service without creating a grant', async () => {
+    const request = await approval();
+    const response = await send(interaction(approvalCommand('reject', request.id)));
+    expect(await response.json()).toMatchObject({ type: 4, data: { content: 'Approval rejected.' } });
+    expect(await getApproval(connection.db, request.id)).toMatchObject({ id: request.id, status: 'rejected' });
+    expect(await connection.db.select().from(schema.approvalGrants).where(eq(schema.approvalGrants.approvalRequestId, request.id))).toHaveLength(0);
+  });
+
+  it('queues only the approved Discord batch through the existing policy service', async () => {
+    const [task] = await connection.db.insert(schema.tasks).values({ title: 'Discord approval reminder', creator: 'owner' }).returning();
+    const [notification] = await connection.db.insert(schema.notifications).values({
+      taskId: task!.id, body: 'Review the linked GitHub change.', channel: 'dashboard',
+      dedupeKey: `github-feedback:${randomUUID()}:review-reminder`, deliveryStatus: 'pending', deliveryInterval: new Date(),
+    }).returning();
+    const prepared = await prepareDiscordNotificationBatch(connection.db, [notification!.id], { guildId, channelId });
+    if (!prepared.ok) throw new Error(`batch preparation failed: ${prepared.code}`);
+    const response = await send(interaction(approvalCommand('approve', prepared.value.request.id)));
+    expect(await response.json()).toMatchObject({ type: 4, data: { content: 'Approval approved.' } });
+    const grants = await connection.db.select().from(schema.approvalGrants)
+      .where(eq(schema.approvalGrants.approvalRequestId, prepared.value.request.id));
+    expect(grants).toHaveLength(1);
+    expect(grants[0]?.consumedAt).toBeTruthy();
+    expect(await connection.db.select().from(schema.outbox)
+      .where(eq(schema.outbox.grantId, grants[0]!.id))).toHaveLength(1);
+  });
+
+  it('refuses expired approval decisions without minting grants', async () => {
+    const request = await approval(2 * 60_000);
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(Date.now() + 3 * 60_000);
+    const response = await send(interaction(approvalCommand('approve', request.id)));
+    expect(response.status).toBe(200);
+    expect(await getApproval(connection.db, request.id)).toMatchObject({ id: request.id, status: 'expired' });
+    expect(await connection.db.select().from(schema.approvalGrants).where(eq(schema.approvalGrants.approvalRequestId, request.id))).toHaveLength(0);
+    vi.useRealTimers();
+  });
+
+  it('rejects duplicate interaction IDs without creating a second decision or grant', async () => {
+    const request = await approval();
+    const body = interaction(approvalCommand('approve', request.id));
+    await send(body);
+    const repeated = await send(body);
+    expect(await repeated.json()).toMatchObject({ type: 4, data: { content: 'This interaction was already handled.' } });
+    expect(await connection.db.select().from(schema.approvalGrants).where(eq(schema.approvalGrants.approvalRequestId, request.id))).toHaveLength(1);
+  });
+
+  it('does not decide an approval for an unauthorized Discord user', async () => {
+    const request = await approval();
+    const response = await send(interaction(approvalCommand('approve', request.id), { userId: '42345678901234567' }));
+    expect(await getApproval(connection.db, request.id)).toMatchObject({ id: request.id, status: 'pending' });
+    expect(await connection.db.select().from(schema.approvalGrants).where(eq(schema.approvalGrants.approvalRequestId, request.id))).toHaveLength(0);
+    expect(await response.json()).toMatchObject({ type: 4, data: { content: 'This interaction is not authorized.' } });
+  });
+
+  it('creates no Discord authorization when the verified identity is not the configured owner', async () => {
+    const result = await reauthenticateDiscordOwner(connection.db, '42345678901234567', ownerId);
+    expect(result).toMatchObject({ ok: false, code: 'auth_failed' });
+    const request = await approval();
+    expect(await getApproval(connection.db, request.id)).toMatchObject({ id: request.id, status: 'pending' });
   });
 });

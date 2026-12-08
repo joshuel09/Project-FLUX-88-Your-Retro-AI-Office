@@ -102,7 +102,10 @@ export async function createApprovalRequest(db: Db | Tx, rawActor: ApprovalActor
 
 const proofBrand: unique symbol = Symbol('owner-authorization');
 export type OwnerAuthorization = { readonly [proofBrand]: true };
-const proofs = new WeakMap<OwnerAuthorization, { sessionId: string; passwordHash: string; expiresAt: number }>();
+type OwnerProof =
+  | { kind: 'session'; sessionId: string; passwordHash: string; expiresAt: number }
+  | { kind: 'discord'; userId: string; configuredOwnerId: string; expiresAt: number };
+const proofs = new WeakMap<OwnerAuthorization, OwnerProof>();
 
 /** Fresh password verification plus current session, with serialized lockout accounting. */
 export async function reauthenticateOwner(db: Db, sessionId: string, password: string): Promise<ApprovalResult<OwnerAuthorization>> {
@@ -126,9 +129,22 @@ export async function reauthenticateOwner(db: Db, sessionId: string, password: s
     }
     await tx.update(owner).set({ failedAttempts: 0, lockedUntil: null }).where(eq(owner.id, 1));
     const proof: OwnerAuthorization = Object.freeze({ [proofBrand]: true as const });
-    proofs.set(proof, { sessionId, passwordHash: account.passwordHash, expiresAt: Math.min(now + PROOF_TTL_MS, session.expiresAt.getTime()) });
+    proofs.set(proof, { kind: 'session', sessionId, passwordHash: account.passwordHash, expiresAt: Math.min(now + PROOF_TTL_MS, session.expiresAt.getTime()) });
     return { ok: true, value: proof };
   });
+}
+
+/** Discord signature and configured owner checks are performed by the interaction route before this proof is issued. */
+export async function reauthenticateDiscordOwner(db: Db, userId: string, configuredOwnerId: string): Promise<ApprovalResult<OwnerAuthorization>> {
+  if (!/^\d{17,20}$/.test(userId) || !/^\d{17,20}$/.test(configuredOwnerId) || userId !== configuredOwnerId) {
+    return db.transaction(async (tx) => {
+      await audit(tx, 'approval.reauth_failed', 'owner', 'system', { method: 'discord' });
+      return { ok: false, code: 'auth_failed' };
+    });
+  }
+  const proof: OwnerAuthorization = Object.freeze({ [proofBrand]: true as const });
+  proofs.set(proof, { kind: 'discord', userId, configuredOwnerId, expiresAt: Date.now() + PROOF_TTL_MS });
+  return { ok: true, value: proof };
 }
 
 const grantBrand: unique symbol = Symbol('approval-grant');
@@ -159,13 +175,19 @@ export async function decideApproval(db: Db, authorization: OwnerAuthorization, 
     return db.transaction((tx) => denied(tx, 'invalid_input'));
   }
   return db.transaction(async (tx) => {
-    const [session] = await tx.select().from(sessions).where(eq(sessions.id, proof.sessionId)).for('share');
-    const [account] = await tx.select().from(owner).where(eq(owner.id, 1)).for('share');
-    if (!session || session.expiresAt.getTime() <= Date.now() || !account || account.passwordHash !== proof.passwordHash ||
-      (account.lockedUntil?.getTime() ?? 0) > Date.now() || proof.expiresAt <= Date.now()) return denied(tx, 'auth_failed');
+    let sessionExpiresAt: number | null = null;
+    if (proof.kind === 'session') {
+      const [session] = await tx.select().from(sessions).where(eq(sessions.id, proof.sessionId)).for('share');
+      const [account] = await tx.select().from(owner).where(eq(owner.id, 1)).for('share');
+      if (!session || session.expiresAt.getTime() <= Date.now() || !account || account.passwordHash !== proof.passwordHash ||
+        (account.lockedUntil?.getTime() ?? 0) > Date.now() || proof.expiresAt <= Date.now()) return denied(tx, 'auth_failed');
+      sessionExpiresAt = session.expiresAt.getTime();
+    } else if (proof.userId !== proof.configuredOwnerId || proof.expiresAt <= Date.now()) {
+      return denied(tx, 'auth_failed');
+    }
     const [request] = await tx.select().from(requests).where(eq(requests.id, id)).for('update');
     if (!request) return denied(tx, 'not_found');
-    if (proof.expiresAt <= Date.now() || session.expiresAt.getTime() <= Date.now()) return denied(tx, 'auth_failed', id);
+    if (proof.expiresAt <= Date.now() || (sessionExpiresAt !== null && sessionExpiresAt <= Date.now())) return denied(tx, 'auth_failed', id);
     if (await expirePending(tx, request) || request.expiresAt.getTime() <= Date.now()) return denied(tx, 'expired', id);
     if (request.status !== 'pending') {
       if (decision === 'approve' && request.status === 'approved') {
@@ -200,7 +222,8 @@ export async function decideApproval(db: Db, authorization: OwnerAuthorization, 
       if (!inserted.length) throw new Error('grant insert returned no rows');
       mintedCapabilities = inserted.map((grant) => capability(grant.id, id));
     }
-    await audit(tx, decision === 'approve' ? 'approval.approved' : 'approval.rejected', id, { kind: 'owner' });
+    await audit(tx, decision === 'approve' ? 'approval.approved' : 'approval.rejected', id, { kind: 'owner' },
+      proof.kind === 'discord' ? { method: 'discord' } : {});
     return { ok: true, value: { request: updated, grant: mintedCapabilities[0] ?? null, grants: mintedCapabilities } };
   });
 }
