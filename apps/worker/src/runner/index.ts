@@ -25,10 +25,11 @@ import type { CompletionResult } from '@flux88/llm';
 import type { WorkerDeps } from '../deps.js';
 import { assembleAgentPrompt, persistAgentMemoryWrites } from './memory.js';
 import { stageProposedAction } from './proposals.js';
+import { buildFeedbackDraftPrompt, listLinkedFeedbackForTask, parseFeedbackDraftOutput, persistFeedbackDrafts } from './drafts.js';
 
 class RunFailure extends Error {
   constructor(
-    public readonly code: 'budget_exceeded' | 'runtime_exceeded' | 'provider_error' | 'proposal_rejected',
+    public readonly code: 'budget_exceeded' | 'runtime_exceeded' | 'provider_error' | 'proposal_rejected' | 'drafts_rejected',
     public readonly usage?: CompletionResult['usage'],
   ) {
     super(code);
@@ -194,7 +195,9 @@ export async function runAgentTask(deps: WorkerDeps, taskId: string): Promise<vo
   const started = Date.now();
   try {
     const taskText = `${task.title}${task.description ? `\n${task.description}` : ''}`;
-    const promptContext = await assembleAgentPrompt(deps.db, agentId, policy, taskText);
+    const feedback = await listLinkedFeedbackForTask(deps.db, taskId);
+    const feedbackPrompt = buildFeedbackDraftPrompt(taskText, feedback);
+    const promptContext = await assembleAgentPrompt(deps.db, agentId, policy, feedbackPrompt);
     const prompt = promptContext.prompt;
     const result = await completeWithinBudget(deps, agentId, prompt, budgets);
     const durationMs = Date.now() - started;
@@ -203,8 +206,15 @@ export async function runAgentTask(deps: WorkerDeps, taskId: string): Promise<vo
       agentId,
       policy,
       result.memoryWrites,
-      task.origin !== 'local' || promptContext.hasUntrustedMemory,
+      task.origin !== 'local' || promptContext.hasUntrustedMemory || feedback.length > 0,
     );
+
+    const draftOutput = parseFeedbackDraftOutput(result.content);
+    if (draftOutput.kind === 'invalid') throw new RunFailure('drafts_rejected');
+    if (draftOutput.kind === 'drafts') {
+      const saved = await persistFeedbackDrafts(deps.db, taskId, agentId, { drafts: draftOutput.drafts });
+      if (!saved.ok) throw new RunFailure('drafts_rejected');
+    }
 
     if (result.proposedAction !== undefined) {
       const staged = await stageProposedAction(deps.db, { taskId, runId: run.id, agentId, durationMs }, result);
@@ -214,7 +224,7 @@ export async function runAgentTask(deps: WorkerDeps, taskId: string): Promise<vo
       return;
     }
 
-    await createArtifact(deps.db, {
+    if (draftOutput.kind !== 'drafts') await createArtifact(deps.db, {
       taskId,
       agentId,
       kind: 'text',

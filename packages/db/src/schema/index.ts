@@ -157,13 +157,25 @@ export const artifacts = pgTable('artifacts', {
   taskId: uuid('task_id')
     .notNull()
     .references(() => tasks.id, { onDelete: 'cascade' }),
+  sourceFeedbackId: uuid('source_feedback_id').references(() => externalFeedback.id, { onDelete: 'restrict' }),
+  sourceUrl: text('source_url'),
+  sourceProvenance: text('source_provenance'),
   agentId: agentIdEnum('agent_id'),
   kind: text('kind').notNull(),
   title: text('title').notNull(),
   content: text('content').notNull(),
   simulated: boolean('simulated').notNull().default(false),
   createdAt: createdAt(),
-});
+}, (t) => [
+  uniqueIndex('artifacts_feedback_kind_unique_idx').on(t.sourceFeedbackId, t.kind),
+  check('artifacts_feedback_source_check', sql`(
+    ${t.kind} IN ('github_feedback_response_draft', 'github_feedback_follow_up_task_draft', 'github_feedback_patch_draft')
+    AND ${t.sourceFeedbackId} IS NOT NULL AND ${t.sourceUrl} IS NOT NULL AND ${t.sourceProvenance} = 'untrusted'
+  ) OR (
+    ${t.kind} NOT IN ('github_feedback_response_draft', 'github_feedback_follow_up_task_draft', 'github_feedback_patch_draft')
+    AND ${t.sourceFeedbackId} IS NULL AND ${t.sourceUrl} IS NULL AND ${t.sourceProvenance} IS NULL
+  )`),
+]);
 
 /** Immutable after creation (FR-032); decision fields written once. */
 export const approvalRequests = pgTable('approval_requests', {

@@ -51,7 +51,7 @@
 
 **Independent Test**: Draft a response to linked feedback; verify one internal draft is stored and no remote comment is created until the exact action is approved and enqueued.
 
-- [ ] T014 [US4] Add feedback-linked response, follow-up-task, and patch draft artifacts with dedupe and untrusted-source references in `apps/worker/src/runner/drafts.ts`; test duplicate provider feedback, retry, and restart recovery in `apps/worker/src/runner/drafts.test.ts` (FR-P3-003, FR-P3-011).
+- [x] T014 [US4] Add feedback-linked response, follow-up-task, and patch draft artifacts with dedupe and untrusted-source references in `apps/worker/src/runner/drafts.ts`; test duplicate provider feedback, retry, and restart recovery in `apps/worker/src/runner/drafts.test.ts` (FR-P3-003, FR-P3-011).
 - [ ] T015 [US4] Map a reviewed draft to an exact GitHub comment proposal and implement the matching grant-bound GitHub outbox executor in `apps/worker/src/runner/proposals.ts`, `packages/connectors/src/github/writer.ts`, and `apps/worker/src/outbox.ts`; test that no write occurs without approval and only the exact single-use approved action is delivered (FR-P3-008, FR-P3-011).
 
 ## Phase 6: Polish and release validation
