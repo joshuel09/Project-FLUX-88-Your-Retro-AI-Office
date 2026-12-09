@@ -88,6 +88,7 @@ export function createGitHubCommentWriter(options: GitHubCommentWriterOptions): 
           },
           body: JSON.stringify({ body }),
           signal: AbortSignal.timeout(20_000),
+          redirect: 'manual',
         });
       } catch { throw new GitHubWriteUncertainError(); }
 
@@ -103,15 +104,18 @@ export function createGitHubCommentWriter(options: GitHubCommentWriterOptions): 
       }
       if (response.status === 403) throw new GitHubPermissionError();
       if (!response.ok) throw new GitHubWriteError('GitHub comment write failed', response.status);
-      const result = await boundedJson(response) as Record<string, unknown> | null;
-      const expectedPaths = new Set([`/${owner}/${name}/issues/${issueNumber}`, `/${owner}/${name}/pull/${issueNumber}`]);
-      let returnedUrl: URL | null = null;
-      try { returnedUrl = new URL(typeof result?.html_url === 'string' ? result.html_url : ''); } catch { /* validated below */ }
-      if (!Number.isSafeInteger(result?.id) || (result!.id as number) < 1 || !returnedUrl || returnedUrl.origin !== 'https://github.com' ||
-          !expectedPaths.has(returnedUrl.pathname) || !/^#issuecomment-\d+$/.test(returnedUrl.hash)) {
-        throw new GitHubWriteError('GitHub returned an invalid comment receipt', response.status);
-      }
-      return { id: result!.id as number, htmlUrl: returnedUrl.toString() };
+      try {
+        const result = await boundedJson(response) as Record<string, unknown> | null;
+        const expectedPaths = new Set([`/${owner}/${name}/issues/${issueNumber}`, `/${owner}/${name}/pull/${issueNumber}`]);
+        let returnedUrl: URL | null = null;
+        try { returnedUrl = new URL(typeof result?.html_url === 'string' ? result.html_url : ''); } catch { /* validated below */ }
+        if (!Number.isSafeInteger(result?.id) || (result!.id as number) < 1 || !returnedUrl || returnedUrl.origin !== 'https://github.com' ||
+            returnedUrl.username || returnedUrl.password || returnedUrl.search || !expectedPaths.has(returnedUrl.pathname) ||
+            returnedUrl.hash !== `#issuecomment-${result!.id}`) {
+          throw new GitHubWriteError('GitHub returned an invalid comment receipt', response.status);
+        }
+        return { id: result!.id as number, htmlUrl: returnedUrl.toString() };
+      } catch { throw new GitHubWriteUncertainError(); }
     },
   };
 }

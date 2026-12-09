@@ -44,7 +44,7 @@ const { resumed } = await reconcile(deps);
 bundle.startWorkers(deps, concurrency);
 const dispatcher = startOutboxDispatcher(db, () => {
   console.error('[flux88-worker] outbox polling failed; retrying on next poll');
-}, 1000, config.GITHUB_CONNECTOR === 'live' ? ['mock', 'trello'] : ['mock', 'github', 'trello']);
+}, 1000, ['mock', 'trello']);
 const githubCommentDispatcher = config.GITHUB_CONNECTOR === 'live'
   ? startGitHubCommentDispatcher(db, createGitHubCommentWriter({ token: config.GITHUB_TOKEN!, repositories: config.GITHUB_REPOSITORIES }),
     () => console.error('[flux88-worker] GitHub comment polling failed; retrying on next poll'))

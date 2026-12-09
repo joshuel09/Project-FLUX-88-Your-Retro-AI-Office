@@ -7,21 +7,22 @@ import { intakeNextAgentProposal, startAgentProposalIntake } from './agent-propo
 
 const { db, client } = connectTestDb();
 const { tasks, agentRuns, agentActionProposals, approvalRequests, approvalGrants, outbox } = schema;
+let originalDataConfig: unknown;
 const draft = { actionType: 'publish_content', actionPayload: { text: 'Owner review draft' }, targetResource: 'mock:announcement', expectedImpact: 'Publish a draft', risks: 'Public visibility' };
 const githubBody = 'Thank you. We will fix this edge case.';
 const githubUrl = 'https://github.com/owner/repo/pull/42#discussion_r123';
 async function githubDraftFixture() {
-  const task = await createTask(db, { title: 'Prepare feedback reply', creator: 'owner', assigneeAgentId: 'robin', status: 'awaiting_approval' });
+  const task = await createTask(db, { title: 'Prepare feedback reply', creator: 'owner', assigneeAgentId: 'data', status: 'awaiting_approval' });
   const [feedback] = await db.insert(schema.externalFeedback).values({
     provider: 'github', externalId: `comment-${randomUUID()}`, externalType: 'pull_request_review_comment',
-    taskId: task.id, assigneeAgentId: 'robin', authorLogin: 'reviewer', bodyExcerpt: 'Please fix this edge case.',
+    taskId: task.id, assigneeAgentId: 'data', authorLogin: 'reviewer', bodyExcerpt: 'Please fix this edge case.',
     sourceUrl: githubUrl, state: 'linked', provenance: 'untrusted',
   }).returning();
   const [artifact] = await db.insert(schema.artifacts).values({
-    taskId: task.id, agentId: 'robin', kind: 'github_feedback_response_draft', title: 'Reply', content: githubBody,
+    taskId: task.id, agentId: 'data', kind: 'github_feedback_response_draft', title: 'Reply', content: githubBody,
     sourceFeedbackId: feedback!.id, sourceUrl: githubUrl, sourceProvenance: 'untrusted',
   }).returning();
-  const [run] = await db.insert(agentRuns).values({ taskId: task.id, agentId: 'robin', status: 'succeeded', idempotencyKey: `github-proposal:${task.id}` }).returning();
+  const [run] = await db.insert(agentRuns).values({ taskId: task.id, agentId: 'data', status: 'succeeded', idempotencyKey: `github-proposal:${task.id}` }).returning();
   return { task, feedback: feedback!, artifact: artifact!, run: run! };
 }
 function githubAction(feedbackId: string, artifactId: string, body = githubBody, targetResource = 'github:owner/repo#42') {
@@ -35,8 +36,23 @@ async function stage(action: unknown = draft, agentId: 'robin' | 'doc' = 'robin'
     ...(ageMs ? { createdAt: new Date(Date.now() - ageMs) } : {}) });
   return { task, run: run[0]! };
 }
-beforeAll(async () => { await truncateMutableTables(db); });
-afterAll(async () => { await client.end(); });
+beforeAll(async () => {
+  await truncateMutableTables(db);
+  const [data] = await db.select().from(schema.agents).where(eq(schema.agents.id, 'data'));
+  if (!data) throw new Error('seeded data agent missing');
+  originalDataConfig = data.config;
+  const config = data.config as { allowedTools: string[]; dataScopes: string[] };
+  await db.update(schema.agents).set({ config: {
+    ...(data.config as object),
+    allowedTools: [...new Set([...config.allowedTools, 'github.write'])],
+    dataScopes: [...new Set([...config.dataScopes, 'github:write'])],
+  } }).where(eq(schema.agents.id, 'data'));
+});
+afterAll(async () => {
+  if (originalDataConfig) await db.update(schema.agents).set({ config: originalDataConfig as Record<string, unknown> })
+    .where(eq(schema.agents.id, 'data'));
+  await client.end();
+});
 
 describe('T042 API proposal intake', () => {
   it('derives the requester and task from the persisted run, creates one pending approval, and never grants or executes', async () => {

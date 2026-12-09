@@ -1,15 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { policyConfigSchema } from '@flux88/agents';
 import { createTask, schema } from '@flux88/db';
 import { connectTestDb, truncateMutableTables } from '@flux88/db/testing';
 import { GitHubWriteUncertainError, type GitHubIssueCommentWriter } from '@flux88/connectors';
-import { dispatchNextGitHubComment, recoverUncertainGitHubComments } from './outbox.js';
+import { dispatchNextGitHubComment, dispatchNextOutbox, recoverUncertainGitHubComments, startGitHubCommentDispatcher } from './outbox.js';
 
 const { db, client } = connectTestDb();
 const body = 'Thank you. We will fix the reported issue.';
 const sourceUrl = 'https://github.com/owner/repo/pull/42#discussion_r123';
+let originalGitHubMode: 'read_only' | 'write_enabled' | undefined;
+let originalDataConfig: unknown;
 
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
@@ -19,7 +21,7 @@ function canonical(value: unknown): string {
   return JSON.stringify(value);
 }
 
-async function enqueue(options: { approved?: boolean; consumed?: boolean } = {}) {
+async function enqueue(options: { approved?: boolean; consumed?: boolean; connector?: 'github' | 'mock' } = {}) {
   const task = await createTask(db, { title: 'Prepare GitHub response', creator: 'owner', assigneeAgentId: 'data', status: 'awaiting_approval' });
   const [feedback] = await db.insert(schema.externalFeedback).values({
     provider: 'github', externalId: `comment-${randomUUID()}`, externalType: 'pull_request_review_comment',
@@ -49,7 +51,7 @@ async function enqueue(options: { approved?: boolean; consumed?: boolean } = {})
   const payload = { approvalRequestId: request!.id, requester: { kind: 'agent', agentId: 'data' },
     actionType: 'github_write', targetResource, actionPayload, expiresAt: expiresAt.toISOString(),
     requesterPolicyHash, targetStateHash: null };
-  const [delivery] = await db.insert(schema.outbox).values({ connector: 'github', operation: 'github_write', grantId: grant!.id,
+  const [delivery] = await db.insert(schema.outbox).values({ connector: options.connector ?? 'github', operation: 'github_write', grantId: grant!.id,
     payload, idempotencyKey: `approval:${request!.id}` }).returning();
   return { task, feedback: feedback!, artifact: artifact!, request: request!, grant: grant!, delivery: delivery! };
 }
@@ -57,7 +59,30 @@ async function enqueue(options: { approved?: boolean; consumed?: boolean } = {})
 const writer = (createIssueComment = vi.fn(async () => ({ id: 123, htmlUrl: 'https://github.com/owner/repo/pull/42#issuecomment-123' }))) =>
   ({ createIssueComment }) as GitHubIssueCommentWriter;
 
-beforeEach(async () => { await truncateMutableTables(db); });
+beforeEach(async () => {
+  await truncateMutableTables(db);
+  const [account] = await db.select().from(schema.connectorAccounts).where(eq(schema.connectorAccounts.provider, 'github'));
+  if (!account) throw new Error('seeded GitHub connector account missing');
+  originalGitHubMode = account.mode;
+  await db.update(schema.connectorAccounts).set({ mode: 'write_enabled' }).where(eq(schema.connectorAccounts.id, account.id));
+  const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.id, 'data'));
+  if (!agent) throw new Error('seeded data agent missing');
+  originalDataConfig = agent.config;
+  const config = agent.config as { allowedTools: string[]; dataScopes: string[] };
+  await db.update(schema.agents).set({ config: {
+    ...(agent.config as object),
+    allowedTools: [...new Set([...config.allowedTools, 'github.write'])],
+    dataScopes: [...new Set([...config.dataScopes, 'github:write'])],
+  } }).where(eq(schema.agents.id, 'data'));
+});
+afterEach(async () => {
+  if (originalGitHubMode) {
+    await db.update(schema.connectorAccounts).set({ mode: originalGitHubMode }).where(eq(schema.connectorAccounts.provider, 'github'));
+  }
+  if (originalDataConfig) {
+    await db.update(schema.agents).set({ config: originalDataConfig as Record<string, unknown> }).where(eq(schema.agents.id, 'data'));
+  }
+});
 afterAll(async () => { await client.end(); });
 
 describe('T015 grant-bound GitHub comment outbox', () => {
@@ -81,6 +106,17 @@ describe('T015 grant-bound GitHub comment outbox', () => {
     expect(await db.select().from(schema.auditEvents).where(and(eq(schema.auditEvents.targetId, delivery!.id), eq(schema.auditEvents.action, 'outbox.github_comment_sent')))).toHaveLength(1);
   });
 
+  it('records an approved GitHub comment as simulated in mock mode', async () => {
+    const { delivery } = await enqueue({ connector: 'mock' });
+
+    expect(await dispatchNextOutbox(db)).toBe('dispatched');
+    expect(await db.select().from(schema.outbox).where(eq(schema.outbox.id, delivery!.id)))
+      .toMatchObject([{ status: 'dispatched', attempts: 1 }]);
+    expect(await db.select().from(schema.auditEvents).where(and(
+      eq(schema.auditEvents.targetId, delivery!.id), eq(schema.auditEvents.action, 'outbox.mock_executed'),
+    ))).toMatchObject([{ payload: { simulated: true, operation: 'github_write' } }]);
+  });
+
   it('halts if the stored response changes after approval', async () => {
     const { artifact } = await enqueue();
     await db.update(schema.artifacts).set({ content: 'Changed after approval' }).where(eq(schema.artifacts.id, artifact.id));
@@ -88,6 +124,17 @@ describe('T015 grant-bound GitHub comment outbox', () => {
 
     expect(await dispatchNextGitHubComment(db, transport)).toBe('halted_revalidation');
     expect(transport.createIssueComment).not.toHaveBeenCalled();
+  });
+
+  it('halts when the GitHub connector remains read-only', async () => {
+    const { delivery } = await enqueue();
+    await db.update(schema.connectorAccounts).set({ mode: 'read_only' }).where(eq(schema.connectorAccounts.provider, 'github'));
+    const transport = writer();
+
+    expect(await dispatchNextGitHubComment(db, transport)).toBe('halted_revalidation');
+    expect(transport.createIssueComment).not.toHaveBeenCalled();
+    expect(await db.select().from(schema.outbox).where(eq(schema.outbox.id, delivery!.id)))
+      .toMatchObject([{ status: 'halted_revalidation', attempts: 0 }]);
   });
 
   it('halts when the approval expires before dispatch', async () => {
@@ -132,5 +179,22 @@ describe('T015 grant-bound GitHub comment outbox', () => {
     const transport = writer();
     expect(await dispatchNextGitHubComment(db, transport)).toBe('idle');
     expect(transport.createIssueComment).not.toHaveBeenCalled();
+  });
+
+  it('recovers stale claims that appear after dispatcher startup', async () => {
+    const transport = writer();
+    const dispatcher = startGitHubCommentDispatcher(db, transport, () => {}, 10);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      const { delivery } = await enqueue();
+      await db.update(schema.outbox).set({ status: 'dispatched', attempts: 1, updatedAt: new Date(0) })
+        .where(eq(schema.outbox.id, delivery!.id));
+
+      await vi.waitFor(async () => {
+        expect(await db.select().from(schema.outbox).where(eq(schema.outbox.id, delivery!.id)))
+          .toMatchObject([{ status: 'failed' }]);
+      });
+      expect(transport.createIssueComment).not.toHaveBeenCalled();
+    } finally { await dispatcher.close(); }
   });
 });

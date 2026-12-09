@@ -36,6 +36,15 @@ class RunFailure extends Error {
   }
 }
 
+function githubTarget(sourceUrl: string): string | null {
+  try {
+    const url = new URL(sourceUrl);
+    const match = /^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/(?:issues|pull)\/([1-9]\d*)$/.exec(url.pathname);
+    if (url.origin !== 'https://github.com' || url.search || !match || match[1] === '.' || match[1] === '..' || match[2] === '.' || match[2] === '..') return null;
+    return `github:${match[1]}/${match[2]}#${match[3]}`;
+  } catch { return null; }
+}
+
 async function completeWithinBudget(
   deps: WorkerDeps,
   agentId: string,
@@ -211,9 +220,29 @@ export async function runAgentTask(deps: WorkerDeps, taskId: string): Promise<vo
 
     const draftOutput = parseFeedbackDraftOutput(result.content);
     if (draftOutput.kind === 'invalid') throw new RunFailure('drafts_rejected');
+    let responseArtifact: Awaited<ReturnType<typeof persistFeedbackDrafts>>['artifacts'][number] | undefined;
     if (draftOutput.kind === 'drafts') {
       const saved = await persistFeedbackDrafts(deps.db, taskId, agentId, { drafts: draftOutput.drafts });
       if (!saved.ok) throw new RunFailure('drafts_rejected');
+      responseArtifact = saved.artifacts.find((artifact) => artifact.kind === 'github_feedback_response_draft');
+    }
+
+    if (responseArtifact && !task.simulated) {
+      const source = feedback.find((item) => item.id === responseArtifact.sourceFeedbackId);
+      const targetResource = source ? githubTarget(source.sourceUrl) : null;
+      if (!source || !targetResource) throw new RunFailure('proposal_rejected', result.usage);
+      const staged = await stageProposedAction(deps.db, { taskId, runId: run.id, agentId, durationMs }, {
+        ...result,
+        proposedAction: {
+          actionType: 'github_write', targetResource,
+          actionPayload: { feedbackId: source.id, draftArtifactId: responseArtifact.id, body: responseArtifact.content },
+          expectedImpact: 'Post the exact saved response to the linked GitHub discussion.',
+          risks: 'This creates a public GitHub comment visible to repository participants.',
+        },
+      });
+      if (!staged) throw new RunFailure('proposal_rejected', result.usage);
+      await deps.publish({ channel: 'task', data: { taskId, status: 'awaiting_approval', agentId } }).catch(() => {});
+      return;
     }
 
     if (result.proposedAction !== undefined) {

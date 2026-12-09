@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { AGENT_IDS } from '@flux88/core';
 import type { Db } from '@flux88/db';
 import {
-  createApprovalRequest, decideApproval, getApproval, listApprovals, proposalSchema, queueApprovedDiscordNotificationBatch, reauthenticateOwner,
+  approvalBinding, consumeApprovalGrant, createApprovalRequest, decideApproval, getApproval, listApprovals, proposalSchema, queueApprovedDiscordNotificationBatch, reauthenticateOwner,
 } from '../policy/approvals.js';
 import { prepareDiscordNotificationBatch } from '../policy/discord-notification-approvals.js';
 import { emitEvent } from '../events.js';
@@ -15,7 +15,7 @@ const decisionSchema = z.object({ password: z.string().min(1).max(256), reason: 
 const statusSchema = z.enum(['pending', 'approved', 'rejected', 'expired']);
 
 /** Mounted only under the authenticated-owner API; consumption is never an HTTP endpoint. */
-export function approvalRoutes(db: Db, discordDestination?: { guildId?: string; channelId?: string }) {
+export function approvalRoutes(db: Db, discordDestination?: { guildId?: string; channelId?: string }, githubConnector: 'mock' | 'github' = 'mock') {
   const app = new Hono<{ Variables: { sessionId: string } }>();
   app.use(bodyLimit({ maxSize: 131_072 }));
   app.get('/', async (c) => {
@@ -67,6 +67,12 @@ export function approvalRoutes(db: Db, discordDestination?: { guildId?: string; 
         const queued = await queueApprovedDiscordNotificationBatch(db, result.value.request.id);
         if (!queued.ok) return c.json({ error: { code: queued.code, message: 'Approved Discord batch could not be queued' } }, 409);
         outboxIds = queued.value.outboxIds;
+      } else if (decision === 'approve' && result.value.request.actionType === 'github_write') {
+        if (!result.value.grant) return c.json({ error: { code: 'invalid_grant', message: 'Approved GitHub action has no grant' } }, 409);
+        const queued = await consumeApprovalGrant(db, result.value.grant, approvalBinding(result.value.request), undefined,
+          { githubConnector });
+        if (!queued.ok) return c.json({ error: { code: queued.code, message: 'Approved GitHub action could not be queued' } }, 409);
+        outboxIds = [queued.value.outboxId];
       }
       emitEvent({ channel: 'approval', data: { id: result.value.request.id, status: result.value.request.status } });
       return c.json({ request: result.value.request, grantId: outboxIds === null ? result.value.grant?.id ?? null : null, outboxIds });

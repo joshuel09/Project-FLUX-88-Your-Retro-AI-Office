@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import { AGENT_CONFIG_BY_ID, policyConfigSchema } from '@flux88/agents';
 import { loadConfig } from '@flux88/config';
-import { mockTargetStateHash, schema, type Db } from '@flux88/db';
+import { createTask, mockTargetStateHash, schema, type Db } from '@flux88/db';
 import { connectTestDb, TEST_DATABASE_URL, truncateMutableTables } from '@flux88/db/testing';
 import { createApp } from '../app.js';
 import { evaluateAndAuditPolicy } from './engine.js';
@@ -21,9 +21,10 @@ let close: () => Promise<void>;
 let app: ReturnType<typeof createApp>['app'];
 let cookie = '';
 let sessionId = '';
+let originalDataConfigForGithub: unknown;
 const password = 't040-owner-test-password';
 const config = loadConfig({ ...process.env, DATABASE_URL: TEST_DATABASE_URL, DISCORD_CONNECTOR: 'mock',
-  DISCORD_GUILD_ID: '12345678901234567', DISCORD_CHANNEL_ID: '22345678901234567' });
+  DISCORD_GUILD_ID: '12345678901234567', DISCORD_CHANNEL_ID: '22345678901234567', GITHUB_CONNECTOR: 'mock' });
 const marty = AGENT_CONFIG_BY_ID.get('marty')!;
 function value<T>(result: ApprovalResult<T>): T {
   if (!result.ok) throw new Error(`unexpected refusal: ${result.code}`);
@@ -36,6 +37,29 @@ function proposal(extra: Record<string, unknown> = {}) {
 }
 async function request(extra: Record<string, unknown> = {}) {
   return value(await createApprovalRequest(db, { kind: 'owner' }, proposal(extra)));
+}
+async function githubApprovalRequest() {
+  const [dataAgent] = await db.select().from(schema.agents).where(eq(schema.agents.id, 'data'));
+  if (!dataAgent) throw new Error('seeded data agent missing');
+  originalDataConfigForGithub ??= dataAgent.config;
+  const dataConfig = dataAgent.config as { allowedTools: string[]; dataScopes: string[] };
+  await db.update(schema.agents).set({ config: {
+    ...(dataAgent.config as object),
+    allowedTools: [...new Set([...dataConfig.allowedTools, 'github.write'])],
+    dataScopes: [...new Set([...dataConfig.dataScopes, 'github:write'])],
+  } }).where(eq(schema.agents.id, 'data'));
+  const task = await createTask(db, { title: 'Prepare GitHub reply', creator: 'owner', assigneeAgentId: 'data', status: 'awaiting_approval' });
+  const sourceUrl = 'https://github.com/owner/repo/pull/42#discussion_r123';
+  const [feedback] = await db.insert(schema.externalFeedback).values({ provider: 'github', externalId: `comment-${randomUUID()}`,
+    externalType: 'pull_request_review_comment', taskId: task.id, assigneeAgentId: 'data', authorLogin: 'reviewer',
+    bodyExcerpt: 'Please fix this.', sourceUrl, state: 'linked', provenance: 'untrusted' }).returning();
+  const [artifact] = await db.insert(schema.artifacts).values({ taskId: task.id, agentId: 'data', kind: 'github_feedback_response_draft',
+    title: 'Reply', content: 'Exact approved reply', sourceFeedbackId: feedback!.id, sourceUrl, sourceProvenance: 'untrusted' }).returning();
+  const row = value(await createApprovalRequest(db, { kind: 'agent', agentId: 'data' }, proposal({
+    actionType: 'github_write', taskId: task.id, targetResource: 'github:owner/repo#42',
+    actionPayload: { feedbackId: feedback!.id, draftArtifactId: artifact!.id, body: 'Exact approved reply' },
+  })));
+  return { task, feedback: feedback!, artifact: artifact!, row };
 }
 async function proof(): Promise<OwnerAuthorization> { return value(await reauthenticateOwner(db, sessionId, password)); }
 async function approve(row: ApprovalRequest) {
@@ -58,7 +82,14 @@ beforeAll(async () => {
   cookie = setup.headers.get('set-cookie')!.split(';')[0]!;
   sessionId = cookie.slice(cookie.indexOf('=') + 1);
 });
-afterEach(() => { vi.useRealTimers(); });
+afterEach(async () => {
+  vi.useRealTimers();
+  if (originalDataConfigForGithub) {
+    await db.update(schema.agents).set({ config: originalDataConfigForGithub as Record<string, unknown> })
+      .where(eq(schema.agents.id, 'data'));
+    originalDataConfigForGithub = undefined;
+  }
+});
 afterAll(async () => {
   if (db) await db.update(schema.agents).set({ config: marty, enabled: true,
     displayName: marty.displayName, personality: marty.personality, roleSummary: marty.roleSummary }).where(eq(schema.agents.id, 'marty'));
@@ -264,17 +295,33 @@ describe('single-use capability consumption', () => {
   });
 
   it('routes an approved GitHub write to the GitHub outbox without performing the write', async () => {
-    const input = proposal({
-      actionType: 'github_write', targetResource: 'github:owner/repo#42',
-      actionPayload: { feedbackId: randomUUID(), draftArtifactId: randomUUID(), body: 'Exact approved reply' },
-    });
-    const row = value(await createApprovalRequest(db, { kind: 'owner' }, input));
+    const { row } = await githubApprovalRequest();
     const grant = await approve(row);
-    const consumed = value(await consumeApprovalGrant(db, grant, approvalBinding(row)));
+    const consumed = value(await consumeApprovalGrant(db, grant, approvalBinding(row), undefined, { githubConnector: 'github' }));
     const [delivery] = await db.select().from(schema.outbox).where(eq(schema.outbox.id, consumed.outboxId));
 
     expect(delivery).toMatchObject({ connector: 'github', operation: 'github_write', status: 'pending', grantId: grant.id });
-    expect(delivery!.payload).toMatchObject({ approvalRequestId: row.id, targetResource: 'github:owner/repo#42', actionPayload: input.actionPayload });
+    expect(delivery!.payload).toMatchObject({ approvalRequestId: row.id, targetResource: 'github:owner/repo#42',
+      actionPayload: { feedbackId: expect.any(String), draftArtifactId: expect.any(String), body: 'Exact approved reply' } });
+  });
+
+  it('refuses to create a GitHub approval through the generic owner proposal route', async () => {
+    expect(await createApprovalRequest(db, { kind: 'owner' }, proposal({
+      actionType: 'github_write', targetResource: 'github:owner/repo#42',
+      actionPayload: { feedbackId: randomUUID(), draftArtifactId: randomUUID(), body: 'Unbound reply' },
+    }))).toMatchObject({ ok: false, code: 'binding_mismatch' });
+  });
+
+  it('consumes an approved GitHub grant through the owner route in mock mode', async () => {
+    const { row } = await githubApprovalRequest();
+    const response = await http(`/api/v1/approvals/${row.id}/approve`, { password });
+    expect(response.status).toBe(200);
+    const result = await response.json() as { outboxIds: string[]; grantId: string | null };
+    expect(result).toMatchObject({ outboxIds: [expect.any(String)], grantId: null });
+    const [delivery] = await db.select().from(schema.outbox).where(eq(schema.outbox.id, result.outboxIds[0]!));
+    expect(delivery).toMatchObject({ connector: 'mock', operation: 'github_write', status: 'pending' });
+    const [grant] = await db.select().from(schema.approvalGrants).where(eq(schema.approvalGrants.id, delivery!.grantId));
+    expect(grant?.consumedAt).toBeInstanceOf(Date);
   });
 
   it('refuses and audits an expired approved grant without enqueueing an outbox action', async () => {

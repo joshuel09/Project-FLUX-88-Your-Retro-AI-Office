@@ -31,7 +31,7 @@ export const approvalRequestTtlMs = 15 * 60_000;
 export const githubCommentActionPayloadSchema = z.object({
   feedbackId: uuid,
   draftArtifactId: uuid,
-  body: z.string().trim().min(1).max(8_000),
+  body: z.string().min(1).max(8_000).refine((body) => body.trim().length > 0),
 }).strict();
 
 /** Exact notification snapshot shown in the owner approval inbox and bound to one grant per item. */

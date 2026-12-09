@@ -53,7 +53,7 @@ beforeEach(async () => { await truncateMutableTables(db); });
 afterAll(async () => { await client.end(); });
 
 describe('T014 feedback draft artifacts', () => {
-  it('imports duplicate provider feedback once and creates source-bound response, follow-up, and patch artifacts', async () => {
+  it('imports feedback once, saves source-bound drafts, and stages the exact response for approval', async () => {
     const { task, feedback, first, duplicate } = await linkedFeedback();
     const provider = new DraftProvider(output(feedback.id));
     const deps: WorkerDeps = { db, provider, publish: async () => {}, enqueueOrchestrate: async () => {}, enqueueRun: async () => {} };
@@ -73,6 +73,14 @@ describe('T014 feedback draft artifacts', () => {
       expect.objectContaining({ sourceFeedbackId: feedback.id, sourceUrl: feedbackItem.sourceUrl, sourceProvenance: 'untrusted' }),
     ]));
     expect(artifacts.some((row) => row.content.includes('publish'))).toBe(false);
+    expect((await db.select().from(schema.tasks).where(eq(schema.tasks.id, task.id)))[0]?.status).toBe('awaiting_approval');
+    const [staged] = await db.select().from(schema.agentActionProposals).where(eq(schema.agentActionProposals.status, 'pending'));
+    expect(staged?.proposal).toMatchObject({
+      actionType: 'github_write', targetResource: 'github:owner/repo#42',
+      actionPayload: { feedbackId: feedback.id, body: 'We will review this edge case.' },
+    });
+    expect((staged?.proposal as { actionPayload: { draftArtifactId: string } }).actionPayload.draftArtifactId)
+      .toBe(artifacts.find((artifact) => artifact.kind === 'github_feedback_response_draft')?.id);
     expect(await db.select().from(schema.outbox)).toHaveLength(0);
   });
 
