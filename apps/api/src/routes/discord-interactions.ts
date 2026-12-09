@@ -157,10 +157,12 @@ export function discordInteractionRoutes(db: Db, config: DiscordConfig) {
                 : result.code === 'not_found' ? 'Approval not found.' : 'This approval could not be decided.';
             } else {
               let queueFailed = false;
+              let queueFailureMessage = 'its notification batch could not be queued';
               if (decision === 'approve' && result.value.request.actionType === 'external_communication' && result.value.request.batchId) {
                 const queued = await queueApprovedDiscordNotificationBatch(db, result.value.request.id);
                 queueFailed = !queued.ok;
               } else if (decision === 'approve' && result.value.request.actionType === 'github_write') {
+                queueFailureMessage = 'the GitHub comment could not be queued';
                 const queued = result.value.grant
                   ? await consumeApprovalGrant(db, result.value.grant, approvalBinding(result.value.request), undefined,
                     { githubConnector: config.GITHUB_CONNECTOR === 'live' ? 'github' : 'mock' })
@@ -168,7 +170,7 @@ export function discordInteractionRoutes(db: Db, config: DiscordConfig) {
                 queueFailed = !queued.ok;
               }
               emitEvent({ channel: 'approval', data: { id: result.value.request.id, status: result.value.request.status } });
-              content = queueFailed ? 'Approval saved, but its notification batch could not be queued.'
+              content = queueFailed ? `Approval saved, but ${queueFailureMessage}.`
                 : `Approval ${decision === 'approve' ? 'approved' : 'rejected'}.`;
             }
           }

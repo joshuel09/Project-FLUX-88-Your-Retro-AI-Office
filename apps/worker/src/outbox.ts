@@ -249,11 +249,27 @@ export async function dispatchNextGitHubComment(
       .where(and(eq(schema.outbox.id, delivery.id), eq(schema.outbox.status, 'pending'))).returning({ id: schema.outbox.id });
     if (!claimed) return null;
     await record(tx, delivery, 'outbox.github_comment_attempted', { attempts: delivery.attempts + 1 });
-    return { id: delivery.id, repository: target.repository, issueNumber: target.issueNumber, body: action.data.body };
+    return { id: delivery.id, requestId: request.id, taskId: task.id, expiresAt: request.expiresAt,
+      repository: target.repository, issueNumber: target.issueNumber, body: action.data.body };
   });
 
   if (!work) return 'idle';
   if ('halted' in work) return 'halted_revalidation';
+  if (Date.now() >= work.expiresAt.getTime()) {
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL ROLE flux88_worker`);
+      await tx.update(schema.outbox).set({ status: 'halted_revalidation', updatedAt: new Date() })
+        .where(and(eq(schema.outbox.id, work.id), eq(schema.outbox.status, 'dispatched')));
+      await tx.insert(schema.auditEvents).values({ actorType: 'system', actorId: 'github-outbox',
+        action: 'outbox.halted_revalidation', targetType: 'outbox', targetId: work.id,
+        payload: { code: 'approval_expired_before_network' } });
+      await tx.insert(schema.notifications).values({ channel: 'dashboard', taskId: work.taskId,
+        approvalRequestId: work.requestId,
+        body: 'A GitHub comment was stopped because the approved action expired before delivery.',
+        dedupeKey: `outbox.revalidation:${work.id}` });
+    });
+    return 'halted_revalidation';
+  }
   const persistFailure = async (code: string) => db.transaction(async (tx) => {
     await tx.execute(sql`SET LOCAL ROLE flux88_worker`);
     await tx.update(schema.outbox).set({ status: 'failed', updatedAt: new Date() }).where(eq(schema.outbox.id, work.id));

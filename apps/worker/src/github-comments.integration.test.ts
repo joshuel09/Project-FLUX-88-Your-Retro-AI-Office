@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { policyConfigSchema } from '@flux88/agents';
 import { createTask, schema } from '@flux88/db';
@@ -21,7 +21,7 @@ function canonical(value: unknown): string {
   return JSON.stringify(value);
 }
 
-async function enqueue(options: { approved?: boolean; consumed?: boolean; connector?: 'github' | 'mock' } = {}) {
+async function enqueue(options: { approved?: boolean; consumed?: boolean; connector?: 'github' | 'mock'; ttlMs?: number } = {}) {
   const task = await createTask(db, { title: 'Prepare GitHub response', creator: 'owner', assigneeAgentId: 'data', status: 'awaiting_approval' });
   const [feedback] = await db.insert(schema.externalFeedback).values({
     provider: 'github', externalId: `comment-${randomUUID()}`, externalType: 'pull_request_review_comment',
@@ -38,7 +38,7 @@ async function enqueue(options: { approved?: boolean; consumed?: boolean; connec
   })).digest('hex');
   const actionPayload = { feedbackId: feedback!.id, draftArtifactId: artifact!.id, body };
   const targetResource = 'github:owner/repo#42';
-  const expiresAt = new Date(Date.now() + 15 * 60_000);
+  const expiresAt = new Date(Date.now() + (options.ttlMs ?? 15 * 60_000));
   const [request] = await db.insert(schema.approvalRequests).values({
     requestingActorType: 'agent', requestingAgentId: 'data', taskId: task.id, actionType: 'github_write',
     actionPayload, targetResource, expectedImpact: 'Post the exact response.', risks: 'Public comment.',
@@ -143,6 +143,27 @@ describe('T015 grant-bound GitHub comment outbox', () => {
 
     expect(await dispatchNextGitHubComment(db, transport, new Date(Date.now() + 16 * 60_000))).toBe('halted_revalidation');
     expect(transport.createIssueComment).not.toHaveBeenCalled();
+  });
+
+  it('rechecks expiry after the claim transaction commits and before POST', async () => {
+    const { delivery } = await enqueue({ ttlMs: 2_000 });
+    await db.execute(sql`CREATE FUNCTION test_t015_delay_comment_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.action = 'outbox.github_comment_attempted' THEN PERFORM pg_sleep(2.2); END IF; RETURN NEW; END $$`);
+    await db.execute(sql`CREATE TRIGGER test_t015_delay_comment_claim BEFORE INSERT ON audit_events
+      FOR EACH ROW EXECUTE FUNCTION test_t015_delay_comment_claim()`);
+    const transport = writer();
+    try {
+      expect(await dispatchNextGitHubComment(db, transport)).toBe('halted_revalidation');
+    } finally {
+      await db.execute(sql`DROP TRIGGER test_t015_delay_comment_claim ON audit_events`);
+      await db.execute(sql`DROP FUNCTION test_t015_delay_comment_claim()`);
+    }
+    expect(transport.createIssueComment).not.toHaveBeenCalled();
+    expect(await db.select().from(schema.outbox).where(eq(schema.outbox.id, delivery!.id)))
+      .toMatchObject([{ status: 'halted_revalidation', attempts: 1 }]);
+    expect(await db.select().from(schema.auditEvents).where(and(
+      eq(schema.auditEvents.targetId, delivery!.id), eq(schema.auditEvents.action, 'outbox.halted_revalidation'),
+    ))).toMatchObject([{ payload: { code: 'approval_expired_before_network' } }]);
   });
 
   it('halts when the requesting agent is disabled after approval', async () => {
