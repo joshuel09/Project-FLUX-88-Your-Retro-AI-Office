@@ -25,6 +25,12 @@ export {
   GitHubResponseError,
 } from './github/client.js';
 export {
+  createGitHubCommentWriter,
+  GitHubWriteError,
+  GitHubWriteUncertainError,
+} from './github/writer.js';
+export type { GitHubCommentWriterOptions, GitHubIssueCommentWriter } from './github/writer.js';
+export {
   createDiscordClient,
   DiscordAuthenticationError,
   DiscordClientError,

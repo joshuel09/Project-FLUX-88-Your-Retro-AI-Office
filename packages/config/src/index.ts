@@ -75,7 +75,6 @@ const envSchema = z.object({
     if (config.GITHUB_REPOSITORIES.length === 0) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['GITHUB_REPOSITORIES'], message: 'must list at least one repository for live GitHub mode' });
     }
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['GITHUB_CONNECTOR'], message: 'live GitHub mode is unavailable until its adapter is implemented' });
   }
 
   if (config.DISCORD_CONNECTOR === 'live') {

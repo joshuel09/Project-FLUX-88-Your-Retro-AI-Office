@@ -263,6 +263,20 @@ describe('single-use capability consumption', () => {
     }
   });
 
+  it('routes an approved GitHub write to the GitHub outbox without performing the write', async () => {
+    const input = proposal({
+      actionType: 'github_write', targetResource: 'github:owner/repo#42',
+      actionPayload: { feedbackId: randomUUID(), draftArtifactId: randomUUID(), body: 'Exact approved reply' },
+    });
+    const row = value(await createApprovalRequest(db, { kind: 'owner' }, input));
+    const grant = await approve(row);
+    const consumed = value(await consumeApprovalGrant(db, grant, approvalBinding(row)));
+    const [delivery] = await db.select().from(schema.outbox).where(eq(schema.outbox.id, consumed.outboxId));
+
+    expect(delivery).toMatchObject({ connector: 'github', operation: 'github_write', status: 'pending', grantId: grant.id });
+    expect(delivery!.payload).toMatchObject({ approvalRequestId: row.id, targetResource: 'github:owner/repo#42', actionPayload: input.actionPayload });
+  });
+
   it('refuses and audits an expired approved grant without enqueueing an outbox action', async () => {
     const row = await request(); const grant = await approve(row);
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(Date.now() + 3600_000);

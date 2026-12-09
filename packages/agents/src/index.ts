@@ -13,4 +13,4 @@ export {
 } from './schema.js';
 export { AGENT_CONFIGS, AGENT_CONFIG_BY_ID } from './configs.js';
 
-export { proposalSchema, preparedActionSchema, discordNotificationBatchSchema, approvalRequestTtlMs, type ApprovalProposal, type Json } from './proposals.js';
+export { proposalSchema, preparedActionSchema, githubCommentActionPayloadSchema, discordNotificationBatchSchema, approvalRequestTtlMs, type ApprovalProposal, type Json } from './proposals.js';

@@ -4,7 +4,7 @@
  * Redis is transport only; Postgres is always the system of record.
  */
 import { loadConfig } from '@flux88/config';
-import { createDiscordClient } from '@flux88/connectors';
+import { createDiscordClient, createGitHubCommentWriter } from '@flux88/connectors';
 import { createDb } from '@flux88/db';
 
 import { MAX_PARALLEL_DEFAULT } from './constants.js';
@@ -12,7 +12,7 @@ import type { WorkerDeps } from './deps.js';
 import { createLlmProvider } from './provider.js';
 import { createQueueBundle } from './queues/index.js';
 import { reconcile } from './reconcile.js';
-import { startOutboxDispatcher } from './outbox.js';
+import { startGitHubCommentDispatcher, startOutboxDispatcher } from './outbox.js';
 import { startFeedbackReminderScheduler } from './connectors/reminders.js';
 import { startDiscordNotificationDispatcher } from './connectors/discord-notifications.js';
 import { assertWorkerDatabaseRole } from './worker-db-role.js';
@@ -44,7 +44,11 @@ const { resumed } = await reconcile(deps);
 bundle.startWorkers(deps, concurrency);
 const dispatcher = startOutboxDispatcher(db, () => {
   console.error('[flux88-worker] outbox polling failed; retrying on next poll');
-});
+}, 1000, config.GITHUB_CONNECTOR === 'live' ? ['mock', 'trello'] : ['mock', 'github', 'trello']);
+const githubCommentDispatcher = config.GITHUB_CONNECTOR === 'live'
+  ? startGitHubCommentDispatcher(db, createGitHubCommentWriter({ token: config.GITHUB_TOKEN!, repositories: config.GITHUB_REPOSITORIES }),
+    () => console.error('[flux88-worker] GitHub comment polling failed; retrying on next poll'))
+  : null;
 const reminderScheduler = config.DISCORD_NOTIFICATION_TEMPLATES.includes('review_reminder')
   ? startFeedbackReminderScheduler(db, {
       enabled: true,
@@ -66,6 +70,6 @@ console.log(
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
     console.log(`[flux88-worker] ${signal} received, shutting down`);
-    void Promise.all([dispatcher.close(), reminderScheduler?.close(), discordDispatcher?.close(), bundle.close()]).finally(() => process.exit(0));
+    void Promise.all([dispatcher.close(), githubCommentDispatcher?.close(), reminderScheduler?.close(), discordDispatcher?.close(), bundle.close()]).finally(() => process.exit(0));
   });
 }

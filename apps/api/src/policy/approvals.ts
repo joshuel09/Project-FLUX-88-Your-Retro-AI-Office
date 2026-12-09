@@ -329,7 +329,7 @@ export async function consumeApprovalGrant(db: Db, grant: ApprovalGrant, expecte
     // Consume and enqueue together; neither survives if outbox/audit/config persistence fails.
     await tx.update(grants).set({ consumedAt: new Date(Date.now()), consumedByRunId: runId ?? null }).where(eq(grants.id, grant.id));
     const [delivery] = await tx.insert(outbox).values({
-      connector: 'mock', operation: request.actionType, grantId: grant.id,
+      connector: request.actionType === 'github_write' ? 'github' : 'mock', operation: request.actionType, grantId: grant.id,
       payload: { approvalRequestId: request.id, ...approvalBinding(request), expiresAt: request.expiresAt.toISOString(),
         requesterPolicyHash, targetStateHash: request.targetStateHash },
       idempotencyKey: `approval:${request.id}`, status: updatedAgent ? 'dispatched' : 'pending',

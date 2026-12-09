@@ -1,4 +1,5 @@
 import { eq, sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createTask, schema } from '@flux88/db';
 import { connectTestDb, truncateMutableTables } from '@flux88/db/testing';
@@ -7,6 +8,26 @@ import { intakeNextAgentProposal, startAgentProposalIntake } from './agent-propo
 const { db, client } = connectTestDb();
 const { tasks, agentRuns, agentActionProposals, approvalRequests, approvalGrants, outbox } = schema;
 const draft = { actionType: 'publish_content', actionPayload: { text: 'Owner review draft' }, targetResource: 'mock:announcement', expectedImpact: 'Publish a draft', risks: 'Public visibility' };
+const githubBody = 'Thank you. We will fix this edge case.';
+const githubUrl = 'https://github.com/owner/repo/pull/42#discussion_r123';
+async function githubDraftFixture() {
+  const task = await createTask(db, { title: 'Prepare feedback reply', creator: 'owner', assigneeAgentId: 'robin', status: 'awaiting_approval' });
+  const [feedback] = await db.insert(schema.externalFeedback).values({
+    provider: 'github', externalId: `comment-${randomUUID()}`, externalType: 'pull_request_review_comment',
+    taskId: task.id, assigneeAgentId: 'robin', authorLogin: 'reviewer', bodyExcerpt: 'Please fix this edge case.',
+    sourceUrl: githubUrl, state: 'linked', provenance: 'untrusted',
+  }).returning();
+  const [artifact] = await db.insert(schema.artifacts).values({
+    taskId: task.id, agentId: 'robin', kind: 'github_feedback_response_draft', title: 'Reply', content: githubBody,
+    sourceFeedbackId: feedback!.id, sourceUrl: githubUrl, sourceProvenance: 'untrusted',
+  }).returning();
+  const [run] = await db.insert(agentRuns).values({ taskId: task.id, agentId: 'robin', status: 'succeeded', idempotencyKey: `github-proposal:${task.id}` }).returning();
+  return { task, feedback: feedback!, artifact: artifact!, run: run! };
+}
+function githubAction(feedbackId: string, artifactId: string, body = githubBody, targetResource = 'github:owner/repo#42') {
+  return { actionType: 'github_write', actionPayload: { feedbackId, draftArtifactId: artifactId, body },
+    targetResource, expectedImpact: 'Post the saved reply to the linked pull request.', risks: 'The comment is public to repository participants.' };
+}
 async function stage(action: unknown = draft, agentId: 'robin' | 'doc' = 'robin', ageMs = 0) {
   const task = await createTask(db, { title: 'Stage agent proposal', creator: 'owner', assigneeAgentId: agentId, status: 'awaiting_approval' });
   const run = await db.insert(agentRuns).values({ taskId: task.id, agentId, status: 'succeeded', idempotencyKey: `proposal-test:${task.id}` }).returning();
@@ -86,6 +107,66 @@ describe('T042 API proposal intake', () => {
     }
     expect((await db.select().from(agentActionProposals).where(eq(agentActionProposals.runId, run.id)))[0]?.status).toBe('pending');
     expect((await db.select().from(tasks).where(eq(tasks.id, task.id)))[0]?.status).toBe('awaiting_approval');
+    expect(await db.select().from(approvalRequests).where(eq(approvalRequests.taskId, task.id))).toHaveLength(0);
+    await db.update(agentActionProposals).set({ status: 'rejected', rejectionCode: 'fixture-cleanup' })
+      .where(eq(agentActionProposals.runId, run.id));
+  });
+
+  it('binds GitHub approval to the exact stored response and linked pull request', async () => {
+    const { task, feedback, artifact, run } = await githubDraftFixture();
+    await db.insert(agentActionProposals).values({ runId: run.id, proposal: githubAction(feedback.id, artifact.id) });
+
+    expect(await intakeNextAgentProposal(db)).toBe('created');
+    expect(await db.select().from(approvalRequests).where(eq(approvalRequests.taskId, task.id))).toMatchObject([{
+      actionType: 'github_write', targetResource: 'github:owner/repo#42',
+      actionPayload: { feedbackId: feedback.id, draftArtifactId: artifact.id, body: githubBody }, status: 'pending',
+    }]);
+    expect(await db.select().from(approvalGrants)).toHaveLength(0);
+    expect(await db.select().from(outbox)).toHaveLength(0);
+  });
+
+  it.each([
+    ['changed body', (f: string, a: string) => githubAction(f, a, 'Different words')],
+    ['changed target', (f: string, a: string) => githubAction(f, a, githubBody, 'github:other/repo#42')],
+    ['unknown draft', (f: string) => githubAction(f, randomUUID())],
+  ])('rejects GitHub proposals with %s', async (_name, makeAction) => {
+    const { task, feedback, artifact, run } = await githubDraftFixture();
+    await db.insert(agentActionProposals).values({ runId: run.id, proposal: makeAction(feedback.id, artifact.id) });
+
+    expect(await intakeNextAgentProposal(db)).toBe('rejected');
+    expect((await db.select().from(tasks).where(eq(tasks.id, task.id)))[0]?.status).toBe('blocked');
+    expect(await db.select().from(approvalRequests).where(eq(approvalRequests.taskId, task.id))).toHaveLength(0);
+    expect(await db.select().from(approvalGrants)).toHaveLength(0);
+    expect(await db.select().from(outbox)).toHaveLength(0);
+  });
+
+  it.each(['another task', 'wrong artifact kind'] as const)('rejects a GitHub draft from %s', async (invalidDraft) => {
+    const { task, feedback, artifact, run } = await githubDraftFixture();
+    let draftArtifactId = artifact.id;
+    let feedbackId = feedback.id;
+    if (invalidDraft === 'another task') {
+      const otherTask = await createTask(db, { title: 'Different task', creator: 'owner', assigneeAgentId: 'robin' });
+      const [otherFeedback] = await db.insert(schema.externalFeedback).values({
+        provider: 'github', externalId: `comment-${randomUUID()}`, externalType: 'pull_request_review_comment',
+        taskId: otherTask.id, assigneeAgentId: 'robin', authorLogin: 'reviewer', bodyExcerpt: 'Another task source.',
+        sourceUrl: githubUrl, state: 'linked', provenance: 'untrusted',
+      }).returning();
+      const [otherArtifact] = await db.insert(schema.artifacts).values({
+        taskId: otherTask.id, agentId: 'robin', kind: 'github_feedback_response_draft', title: 'Other reply', content: githubBody,
+        sourceFeedbackId: otherFeedback!.id, sourceUrl: githubUrl, sourceProvenance: 'untrusted',
+      }).returning();
+      draftArtifactId = otherArtifact!.id;
+      feedbackId = otherFeedback!.id;
+    } else {
+      const [wrongKind] = await db.insert(schema.artifacts).values({
+        taskId: task.id, agentId: 'robin', kind: 'commentary', title: 'Wrong kind', content: githubBody,
+      }).returning();
+      draftArtifactId = wrongKind!.id;
+    }
+    await db.insert(agentActionProposals).values({ runId: run.id, proposal: githubAction(feedbackId, draftArtifactId) });
+
+    expect(await intakeNextAgentProposal(db)).toBe('rejected');
+    expect((await db.select().from(tasks).where(eq(tasks.id, task.id)))[0]?.status).toBe('blocked');
     expect(await db.select().from(approvalRequests).where(eq(approvalRequests.taskId, task.id))).toHaveLength(0);
   });
 });
