@@ -295,12 +295,16 @@ export async function dispatchNextGitHubComment(
       .where(and(eq(schema.outbox.id, delivery.id), eq(schema.outbox.status, 'pending'))).returning({ id: schema.outbox.id });
     if (!claimed) return null;
     await record(tx, delivery, 'outbox.github_comment_attempted', { attempts: delivery.attempts + 1 });
-    return { id: delivery.id, repository: target.repository, issueNumber: target.issueNumber, body: action.data.body };
+    return { id: delivery.id, requestId: request.id, taskId: task.id, expiresAt: request.expiresAt,
+      repository: target.repository, issueNumber: target.issueNumber, body: action.data.body };
   });
 
   if (!work) return 'idle';
   if ('halted' in work) return 'halted_revalidation';
-  const revalidation = await revalidateGitHubCommentBeforePost(db, work.id);
+  let revalidation = await revalidateGitHubCommentBeforePost(db, work.id);
+  if (revalidation.valid && work.expiresAt.getTime() <= Date.now()) {
+    revalidation = { valid: false, code: 'approval_expired_before_network' };
+  }
   if (!revalidation.valid) {
     await db.transaction(async (tx) => {
       await tx.execute(sql`SET LOCAL ROLE flux88_worker`);
@@ -309,8 +313,8 @@ export async function dispatchNextGitHubComment(
       await tx.insert(schema.auditEvents).values({ actorType: 'system', actorId: 'github-outbox',
         action: 'outbox.halted_revalidation', targetType: 'outbox', targetId: work.id,
         payload: { code: revalidation.code } });
-      await tx.insert(schema.notifications).values({ channel: 'dashboard', taskId: null,
-        approvalRequestId: null,
+      await tx.insert(schema.notifications).values({ channel: 'dashboard', taskId: work.taskId,
+        approvalRequestId: work.requestId,
         body: 'A GitHub comment was stopped because its approval, permissions, source, target, or connector mode changed before delivery.',
         dedupeKey: `outbox.revalidation:${work.id}` });
     });

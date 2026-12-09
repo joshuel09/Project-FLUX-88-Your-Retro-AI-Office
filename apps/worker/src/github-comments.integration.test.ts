@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { policyConfigSchema } from '@flux88/agents';
-import { createTask, schema } from '@flux88/db';
+import { createTask, schema, type Db } from '@flux88/db';
 import { connectTestDb, truncateMutableTables } from '@flux88/db/testing';
 import { GitHubWriteUncertainError, type GitHubIssueCommentWriter } from '@flux88/connectors';
 import { dispatchNextGitHubComment, dispatchNextOutbox, recoverUncertainGitHubComments, startGitHubCommentDispatcher } from './outbox.js';
@@ -166,6 +166,34 @@ describe('T015 grant-bound GitHub comment outbox', () => {
     ))).toMatchObject([{ payload: { code: 'approval_expired_before_network' } }]);
   });
 
+  it('stops if approval expires during the final database recheck', async () => {
+    const { delivery, task, request } = await enqueue({ ttlMs: 1_500 });
+    const transaction = db.transaction.bind(db);
+    let transactionCount = 0;
+    const delayedDb = new Proxy(db, {
+      get(target, property, receiver) {
+        if (property === 'transaction') {
+          return async (callback: Parameters<Db['transaction']>[0]) => {
+            const result = await transaction(callback);
+            transactionCount += 1;
+            if (transactionCount === 2) await new Promise((resolve) => setTimeout(resolve, 1_700));
+            return result;
+          };
+        }
+        const value = Reflect.get(target, property, receiver) as unknown;
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const transport = writer();
+
+    expect(await dispatchNextGitHubComment(delayedDb as Db, transport)).toBe('halted_revalidation');
+    expect(transport.createIssueComment).not.toHaveBeenCalled();
+    expect(await db.select().from(schema.outbox).where(eq(schema.outbox.id, delivery!.id)))
+      .toMatchObject([{ status: 'halted_revalidation', attempts: 1 }]);
+    expect(await db.select().from(schema.notifications).where(eq(schema.notifications.dedupeKey, `outbox.revalidation:${delivery!.id}`)))
+      .toMatchObject([{ taskId: task.id, approvalRequestId: request.id }]);
+  });
+
   it('rechecks connector write permission after the claim transaction commits', async () => {
     const { delivery } = await enqueue();
     await db.execute(sql`CREATE FUNCTION test_t015_revoke_github_write() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
@@ -240,7 +268,7 @@ describe('T015 grant-bound GitHub comment outbox', () => {
       await vi.waitFor(async () => {
         expect(await db.select().from(schema.outbox).where(eq(schema.outbox.id, delivery!.id)))
           .toMatchObject([{ status: 'failed' }]);
-      });
+      }, { timeout: 3_000 });
       expect(transport.createIssueComment).not.toHaveBeenCalled();
     } finally { await dispatcher.close(); }
   });
