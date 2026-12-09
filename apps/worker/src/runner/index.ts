@@ -227,7 +227,8 @@ export async function runAgentTask(deps: WorkerDeps, taskId: string): Promise<vo
       responseArtifact = saved.artifacts.find((artifact) => artifact.kind === 'github_feedback_response_draft');
     }
 
-    const canProposeGitHub = policy.allowedTools.includes('github.write') && policy.dataScopes.includes('github:write') &&
+    const canProposeGitHub = !policy.prohibitedOps.includes('github_write') && !policy.prohibitedOps.includes('github.write') &&
+      policy.allowedTools.includes('github.write') && policy.dataScopes.includes('github:write') &&
       policy.escalation.approvalRequired.includes('github_write');
     if (responseArtifact && !task.simulated && canProposeGitHub) {
       const source = feedback.find((item) => item.id === responseArtifact.sourceFeedbackId);

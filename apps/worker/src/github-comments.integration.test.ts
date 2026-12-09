@@ -166,6 +166,32 @@ describe('T015 grant-bound GitHub comment outbox', () => {
     ))).toMatchObject([{ payload: { code: 'approval_expired_before_network' } }]);
   });
 
+  it('rechecks connector write permission after the claim transaction commits', async () => {
+    const { delivery } = await enqueue();
+    await db.execute(sql`CREATE FUNCTION test_t015_revoke_github_write() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+      BEGIN
+        IF NEW.action = 'outbox.github_comment_attempted' THEN
+          UPDATE connector_accounts SET mode = 'read_only' WHERE provider = 'github';
+        END IF;
+        RETURN NEW;
+      END $$`);
+    await db.execute(sql`CREATE TRIGGER test_t015_revoke_github_write BEFORE INSERT ON audit_events
+      FOR EACH ROW EXECUTE FUNCTION test_t015_revoke_github_write()`);
+    const transport = writer();
+    try {
+      expect(await dispatchNextGitHubComment(db, transport)).toBe('halted_revalidation');
+    } finally {
+      await db.execute(sql`DROP TRIGGER test_t015_revoke_github_write ON audit_events`);
+      await db.execute(sql`DROP FUNCTION test_t015_revoke_github_write()`);
+    }
+    expect(transport.createIssueComment).not.toHaveBeenCalled();
+    expect(await db.select().from(schema.outbox).where(eq(schema.outbox.id, delivery!.id)))
+      .toMatchObject([{ status: 'halted_revalidation', attempts: 1 }]);
+    expect(await db.select().from(schema.auditEvents).where(and(
+      eq(schema.auditEvents.targetId, delivery!.id), eq(schema.auditEvents.action, 'outbox.halted_revalidation'),
+    ))).toMatchObject([{ payload: { code: 'github_connector_not_write_enabled' } }]);
+  });
+
   it('halts when the requesting agent is disabled after approval', async () => {
     await enqueue();
     await db.update(schema.agents).set({ enabled: false }).where(eq(schema.agents.id, 'data'));

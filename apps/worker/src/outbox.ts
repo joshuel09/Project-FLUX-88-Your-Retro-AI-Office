@@ -186,6 +186,52 @@ function githubErrorCode(error: unknown): string {
   return 'provider_failure';
 }
 
+async function revalidateGitHubCommentBeforePost(db: Db, deliveryId: string): Promise<{ valid: true } | { valid: false; code: string }> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL ROLE flux88_worker`);
+    const [delivery] = await tx.select().from(schema.outbox).where(eq(schema.outbox.id, deliveryId));
+    const [grant] = delivery ? await tx.select().from(schema.approvalGrants).where(eq(schema.approvalGrants.id, delivery.grantId)) : [];
+    const [request] = grant ? await tx.select().from(schema.approvalRequests).where(eq(schema.approvalRequests.id, grant.approvalRequestId)) : [];
+    const [account] = await tx.select({ mode: schema.connectorAccounts.mode }).from(schema.connectorAccounts)
+      .where(eq(schema.connectorAccounts.provider, 'github'));
+    if (!delivery || !grant?.consumedAt || !request || request.status !== 'approved' || request.decidedBy !== 'owner') {
+      return { valid: false as const, code: 'invalid_approval_before_network' };
+    }
+    if (request.expiresAt.getTime() <= Date.now()) return { valid: false as const, code: 'approval_expired_before_network' };
+    if (account?.mode !== 'write_enabled') return { valid: false as const, code: 'github_connector_not_write_enabled' };
+    const agentId = request.requestingAgentId;
+    const [agent] = request.requestingActorType === 'agent' && agentId
+      ? await tx.select().from(schema.agents).where(eq(schema.agents.id, agentId)) : [];
+    const policy = agent ? policyConfigSchema.safeParse(agent.config) : null;
+    const requesterPolicyHash = agent && policy?.success
+      ? createHash('sha256').update(canonical({ enabled: agent.enabled, policy: policy.data })).digest('hex') : null;
+    const action = githubCommentActionPayloadSchema.safeParse(request.actionPayload);
+    const task = request.taskId ? (await tx.select().from(schema.tasks).where(eq(schema.tasks.id, request.taskId)))[0] : undefined;
+    const feedback = action.success
+      ? (await tx.select().from(schema.externalFeedback).where(eq(schema.externalFeedback.id, action.data.feedbackId)))[0] : undefined;
+    const artifact = action.success
+      ? (await tx.select().from(schema.artifacts).where(eq(schema.artifacts.id, action.data.draftArtifactId)))[0] : undefined;
+    const target = feedback ? githubTarget(feedback.sourceUrl) : null;
+    const expected = {
+      approvalRequestId: request.id, requester: { kind: 'agent', agentId }, actionType: request.actionType,
+      targetResource: request.targetResource, actionPayload: request.actionPayload,
+      expiresAt: request.expiresAt.toISOString(), requesterPolicyHash, targetStateHash: request.targetStateHash,
+    };
+    const payload = delivery.payload as Record<string, unknown>;
+    const valid = delivery.status === 'dispatched' && delivery.attempts === 1 && delivery.connector === 'github' &&
+      delivery.operation === 'github_write' && delivery.idempotencyKey === `approval:${request.id}` &&
+      request.requestingActorType === 'agent' && !!agent?.enabled && !!policy?.success &&
+      canonical(payload) === canonical(expected) && action.success && !!task && !task.simulated &&
+      task.status === 'awaiting_approval' && task.assigneeAgentId === agentId &&
+      !!feedback && feedback.provider === 'github' && feedback.taskId === task.id && feedback.assigneeAgentId === agentId &&
+      feedback.state === 'linked' && feedback.provenance === 'untrusted' && !!target && target.targetResource === request.targetResource &&
+      !!artifact && artifact.taskId === task.id && artifact.agentId === agentId && artifact.kind === 'github_feedback_response_draft' &&
+      artifact.sourceFeedbackId === feedback.id && artifact.sourceUrl === feedback.sourceUrl && artifact.sourceProvenance === 'untrusted' &&
+      artifact.content === action.data.body;
+    return valid ? { valid: true as const } : { valid: false as const, code: 'github_comment_binding_changed_before_network' };
+  });
+}
+
 /** Claims an exact approved write before network I/O; ambiguous POSTs are never retried. */
 export async function dispatchNextGitHubComment(
   db: Db,
@@ -249,23 +295,23 @@ export async function dispatchNextGitHubComment(
       .where(and(eq(schema.outbox.id, delivery.id), eq(schema.outbox.status, 'pending'))).returning({ id: schema.outbox.id });
     if (!claimed) return null;
     await record(tx, delivery, 'outbox.github_comment_attempted', { attempts: delivery.attempts + 1 });
-    return { id: delivery.id, requestId: request.id, taskId: task.id, expiresAt: request.expiresAt,
-      repository: target.repository, issueNumber: target.issueNumber, body: action.data.body };
+    return { id: delivery.id, repository: target.repository, issueNumber: target.issueNumber, body: action.data.body };
   });
 
   if (!work) return 'idle';
   if ('halted' in work) return 'halted_revalidation';
-  if (Date.now() >= work.expiresAt.getTime()) {
+  const revalidation = await revalidateGitHubCommentBeforePost(db, work.id);
+  if (!revalidation.valid) {
     await db.transaction(async (tx) => {
       await tx.execute(sql`SET LOCAL ROLE flux88_worker`);
       await tx.update(schema.outbox).set({ status: 'halted_revalidation', updatedAt: new Date() })
         .where(and(eq(schema.outbox.id, work.id), eq(schema.outbox.status, 'dispatched')));
       await tx.insert(schema.auditEvents).values({ actorType: 'system', actorId: 'github-outbox',
         action: 'outbox.halted_revalidation', targetType: 'outbox', targetId: work.id,
-        payload: { code: 'approval_expired_before_network' } });
-      await tx.insert(schema.notifications).values({ channel: 'dashboard', taskId: work.taskId,
-        approvalRequestId: work.requestId,
-        body: 'A GitHub comment was stopped because the approved action expired before delivery.',
+        payload: { code: revalidation.code } });
+      await tx.insert(schema.notifications).values({ channel: 'dashboard', taskId: null,
+        approvalRequestId: null,
+        body: 'A GitHub comment was stopped because its approval, permissions, source, target, or connector mode changed before delivery.',
         dedupeKey: `outbox.revalidation:${work.id}` });
     });
     return 'halted_revalidation';
