@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createTask, schema } from '@flux88/db';
 import { connectTestDb, truncateMutableTables } from '@flux88/db/testing';
@@ -11,6 +11,7 @@ import { runAgentTask } from './index.js';
 import { persistFeedbackDrafts } from './drafts.js';
 
 const { db, client } = connectTestDb();
+let originalDataConfig: unknown;
 const feedbackItem = {
   externalId: `comment-${randomUUID()}`,
   externalType: 'pull_request_review_comment' as const,
@@ -50,11 +51,26 @@ class DraftProvider implements LLMProvider {
 }
 
 beforeEach(async () => { await truncateMutableTables(db); });
+afterEach(async () => {
+  if (originalDataConfig) {
+    await db.update(schema.agents).set({ config: originalDataConfig as Record<string, unknown> }).where(eq(schema.agents.id, 'data'));
+    originalDataConfig = undefined;
+  }
+});
 afterAll(async () => { await client.end(); });
 
 describe('T014 feedback draft artifacts', () => {
-  it('imports duplicate provider feedback once and creates source-bound response, follow-up, and patch artifacts', async () => {
+  it('imports feedback once, saves source-bound drafts, and stages the exact response for approval', async () => {
     const { task, feedback, first, duplicate } = await linkedFeedback();
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.id, 'data'));
+    if (!agent) throw new Error('seeded data agent missing');
+    originalDataConfig = agent.config;
+    const config = agent.config as { allowedTools: string[]; dataScopes: string[] };
+    await db.update(schema.agents).set({ config: {
+      ...(agent.config as object),
+      allowedTools: [...new Set([...config.allowedTools, 'github.write'])],
+      dataScopes: [...new Set([...config.dataScopes, 'github:write'])],
+    } }).where(eq(schema.agents.id, 'data'));
     const provider = new DraftProvider(output(feedback.id));
     const deps: WorkerDeps = { db, provider, publish: async () => {}, enqueueOrchestrate: async () => {}, enqueueRun: async () => {} };
 
@@ -73,7 +89,55 @@ describe('T014 feedback draft artifacts', () => {
       expect.objectContaining({ sourceFeedbackId: feedback.id, sourceUrl: feedbackItem.sourceUrl, sourceProvenance: 'untrusted' }),
     ]));
     expect(artifacts.some((row) => row.content.includes('publish'))).toBe(false);
+    expect((await db.select().from(schema.tasks).where(eq(schema.tasks.id, task.id)))[0]?.status).toBe('awaiting_approval');
+    const [staged] = await db.select().from(schema.agentActionProposals).where(eq(schema.agentActionProposals.status, 'pending'));
+    expect(staged?.proposal).toMatchObject({
+      actionType: 'github_write', targetResource: 'github:owner/repo#42',
+      actionPayload: { feedbackId: feedback.id, body: 'We will review this edge case.' },
+    });
+    expect((staged?.proposal as { actionPayload: { draftArtifactId: string } }).actionPayload.draftArtifactId)
+      .toBe(artifacts.find((artifact) => artifact.kind === 'github_feedback_response_draft')?.id);
     expect(await db.select().from(schema.outbox)).toHaveLength(0);
+  });
+
+  it('keeps response drafts internal when the read-only agent lacks GitHub proposal scope', async () => {
+    const { task, feedback } = await linkedFeedback();
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.id, 'data'));
+    if (!agent) throw new Error('seeded data agent missing');
+    originalDataConfig = agent.config;
+    const config = agent.config as { allowedTools: string[]; dataScopes: string[] };
+    await db.update(schema.agents).set({ config: {
+      ...(agent.config as object),
+      allowedTools: config.allowedTools.filter((tool) => tool !== 'github.write'),
+      dataScopes: config.dataScopes.filter((scope) => scope !== 'github:write'),
+    } }).where(eq(schema.agents.id, 'data'));
+    const provider = new DraftProvider(output(feedback.id));
+    await runAgentTask({ db, provider, publish: async () => {}, enqueueOrchestrate: async () => {}, enqueueRun: async () => {} }, task.id);
+
+    expect((await db.select().from(schema.tasks).where(eq(schema.tasks.id, task.id)))[0]?.status).toBe('completed');
+    expect(await db.select().from(schema.agentActionProposals)).toHaveLength(0);
+    expect(await db.select().from(schema.artifacts).where(eq(schema.artifacts.taskId, task.id))).toHaveLength(3);
+    expect(await db.select().from(schema.outbox)).toHaveLength(0);
+  });
+
+  it('keeps drafts internal when an explicit GitHub prohibition overrides proposal scope', async () => {
+    const { task, feedback } = await linkedFeedback();
+    const [agent] = await db.select().from(schema.agents).where(eq(schema.agents.id, 'data'));
+    if (!agent) throw new Error('seeded data agent missing');
+    originalDataConfig = agent.config;
+    const config = agent.config as { allowedTools: string[]; dataScopes: string[]; prohibitedOps: string[] };
+    await db.update(schema.agents).set({ config: {
+      ...(agent.config as object),
+      allowedTools: [...new Set([...config.allowedTools, 'github.write'])],
+      dataScopes: [...new Set([...config.dataScopes, 'github:write'])],
+      prohibitedOps: [...config.prohibitedOps, 'github.write'],
+    } }).where(eq(schema.agents.id, 'data'));
+    const provider = new DraftProvider(output(feedback.id));
+    await runAgentTask({ db, provider, publish: async () => {}, enqueueOrchestrate: async () => {}, enqueueRun: async () => {} }, task.id);
+
+    expect((await db.select().from(schema.tasks).where(eq(schema.tasks.id, task.id)))[0]?.status).toBe('completed');
+    expect(await db.select().from(schema.agentActionProposals)).toHaveLength(0);
+    expect(await db.select().from(schema.artifacts).where(eq(schema.artifacts.taskId, task.id))).toHaveLength(3);
   });
 
   it('deduplicates repeated output across a fresh database connection after worker restart', async () => {

@@ -127,12 +127,12 @@ describe('GitHub and Discord configuration', () => {
     expect(discordError).not.toContain(discordSecret);
   });
 
-  it('keeps live GitHub disabled until its write and sync paths are implemented', () => {
-    expect(() => loadConfig({
+  it('enables live GitHub only with a token and repository allowlist', () => {
+    expect(loadConfig({
       GITHUB_CONNECTOR: 'live',
       GITHUB_TOKEN: 'test-github-token',
       GITHUB_REPOSITORIES: 'owner/repo',
-    })).toThrow(/GITHUB_CONNECTOR/);
+    })).toMatchObject({ GITHUB_CONNECTOR: 'live', GITHUB_REPOSITORIES: ['owner/repo'] });
     expect(() => loadConfig({
       DISCORD_CONNECTOR: 'live',
       DISCORD_BOT_TOKEN: 'test-discord-token',

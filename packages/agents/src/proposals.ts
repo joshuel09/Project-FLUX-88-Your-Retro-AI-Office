@@ -27,6 +27,13 @@ export type ApprovalProposal = z.infer<typeof proposalSchema>;
 export const preparedActionSchema = proposalSchema.omit({ expiresAt: true, taskId: true, batchId: true }).strict();
 export const approvalRequestTtlMs = 15 * 60_000;
 
+/** GitHub comment actions must identify the exact stored response and source. */
+export const githubCommentActionPayloadSchema = z.object({
+  feedbackId: uuid,
+  draftArtifactId: uuid,
+  body: z.string().min(1).max(8_000).refine((body) => body.trim().length > 0),
+}).strict();
+
 /** Exact notification snapshot shown in the owner approval inbox and bound to one grant per item. */
 export const discordNotificationBatchSchema = z.object({
   guildId: z.string().regex(/^\d{17,20}$/),

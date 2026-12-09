@@ -3,7 +3,7 @@ import { and, asc, eq } from 'drizzle-orm';
 import { approvalRequestTtlMs, preparedActionSchema } from '@flux88/agents';
 import { schema, type Db } from '@flux88/db';
 import { planTransition } from '@flux88/core/task-machine';
-import { createApprovalRequest } from './approvals.js';
+import { createApprovalRequest, githubCommentDraftMatches } from './approvals.js';
 
 const { agentActionProposals, agentRuns, tasks, agents, auditEvents } = schema;
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -36,10 +36,12 @@ export async function intakeNextAgentProposal(db: Db): Promise<ProposalIntakeRes
     const proposal = parsed.success ? parsed.data : null;
     const expiresAt = new Date(item.createdAt.getTime() + approvalRequestTtlMs);
     const stale = expiresAt.getTime() - Date.now() < 60_000;
+    const githubBindingValid = proposal?.actionType !== 'github_write' ||
+      (!!run && !!task && await githubCommentDraftMatches(tx, task.id, run.agentId, proposal.targetResource, proposal.actionPayload));
     const valid = !!proposal && run?.status === 'succeeded' && task?.status === 'awaiting_approval' &&
       task.assigneeAgentId === run.agentId && agent?.enabled && !stale &&
       typeof proposal.actionType === 'string' && typeof proposal.actionPayload === 'object' && proposal.actionPayload !== null &&
-      typeof proposal.targetResource === 'string' && typeof proposal.expectedImpact === 'string' && typeof proposal.risks === 'string';
+      typeof proposal.targetResource === 'string' && typeof proposal.expectedImpact === 'string' && typeof proposal.risks === 'string' && githubBindingValid;
     if (!valid) {
       await tx.update(agentActionProposals).set({ status: 'rejected', rejectionCode: stale ? 'proposal_expired' : 'execution_context_changed', updatedAt: new Date() })
         .where(eq(agentActionProposals.runId, item.runId));

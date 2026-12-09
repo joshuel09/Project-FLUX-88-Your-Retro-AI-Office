@@ -59,7 +59,7 @@ export function createApp(deps: AppDeps = {}) {
   protectedApi.route('/approvals', approvalRoutes(db, {
     ...(config.DISCORD_GUILD_ID ? { guildId: config.DISCORD_GUILD_ID } : {}),
     ...(config.DISCORD_CHANNEL_ID ? { channelId: config.DISCORD_CHANNEL_ID } : {}),
-  }));
+  }, config.GITHUB_CONNECTOR === 'live' ? 'github' : 'mock'));
   protectedApi.route('/audit', auditRoutes(db));
   protectedApi.route('/agents', agentsRoutes(db));
   protectedApi.route('/tasks', tasksRoutes(db, enqueue));

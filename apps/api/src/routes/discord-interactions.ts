@@ -7,7 +7,7 @@ import { eq } from 'drizzle-orm';
 import { getTask, schema, transitionTask, writeAudit, type Db } from '@flux88/db';
 import type { AppConfig } from '@flux88/config';
 import { emitEvent } from '../events.js';
-import { decideApproval, getApproval, queueApprovedDiscordNotificationBatch, reauthenticateDiscordOwner } from '../policy/approvals.js';
+import { approvalBinding, consumeApprovalGrant, decideApproval, getApproval, queueApprovedDiscordNotificationBatch, reauthenticateDiscordOwner } from '../policy/approvals.js';
 import { verifyDiscordSignature } from '../integrations/discord-signature.js';
 
 const snowflake = z.string().regex(/^\d{17,20}$/);
@@ -37,7 +37,7 @@ const commandSchema = z.object({
 const taskIdSchema = z.string().uuid();
 
 type DiscordConfig = Pick<AppConfig,
-  'DISCORD_APPLICATION_PUBLIC_KEY' | 'DISCORD_OWNER_USER_ID' | 'DISCORD_GUILD_ID' | 'DISCORD_CHANNEL_ID'>;
+  'DISCORD_APPLICATION_PUBLIC_KEY' | 'DISCORD_OWNER_USER_ID' | 'DISCORD_GUILD_ID' | 'DISCORD_CHANNEL_ID' | 'GITHUB_CONNECTOR'>;
 
 function respond(c: Context, content: string) {
   return c.json({ type: 4, data: { content, flags: 64, allowed_mentions: { parse: [] } } });
@@ -157,12 +157,20 @@ export function discordInteractionRoutes(db: Db, config: DiscordConfig) {
                 : result.code === 'not_found' ? 'Approval not found.' : 'This approval could not be decided.';
             } else {
               let queueFailed = false;
+              let queueFailureMessage = 'its notification batch could not be queued';
               if (decision === 'approve' && result.value.request.actionType === 'external_communication' && result.value.request.batchId) {
                 const queued = await queueApprovedDiscordNotificationBatch(db, result.value.request.id);
                 queueFailed = !queued.ok;
+              } else if (decision === 'approve' && result.value.request.actionType === 'github_write') {
+                queueFailureMessage = 'the GitHub comment could not be queued';
+                const queued = result.value.grant
+                  ? await consumeApprovalGrant(db, result.value.grant, approvalBinding(result.value.request), undefined,
+                    { githubConnector: config.GITHUB_CONNECTOR === 'live' ? 'github' : 'mock' })
+                  : { ok: false as const };
+                queueFailed = !queued.ok;
               }
               emitEvent({ channel: 'approval', data: { id: result.value.request.id, status: result.value.request.status } });
-              content = queueFailed ? 'Approval saved, but its notification batch could not be queued.'
+              content = queueFailed ? `Approval saved, but ${queueFailureMessage}.`
                 : `Approval ${decision === 'approve' ? 'approved' : 'rejected'}.`;
             }
           }

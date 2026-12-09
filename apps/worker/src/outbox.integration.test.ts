@@ -21,7 +21,7 @@ function canonical(value: unknown): string {
   return JSON.stringify(value);
 }
 
-async function enqueue(connector: 'mock' | 'github' = 'mock', status: 'pending' | 'dispatched' = 'pending', operation: 'github_write' | 'agent_config_change' = 'github_write', requestingAgentId?: 'data') {
+async function enqueue(connector: 'mock' | 'github' = 'mock', status: 'pending' | 'dispatched' = 'pending', operation: 'github_write' | 'agent_config_change' | 'publish_content' = 'publish_content', requestingAgentId?: 'data') {
   const id = randomUUID();
   const expiresAt = new Date(Date.now() + 600_000);
   const payload = { message: 'Simulated fixture action' };
@@ -138,10 +138,10 @@ describe('T041 transactional mock outbox', () => {
     const local = await enqueue('mock', 'dispatched', 'agent_config_change');
     const live = await enqueue('github');
     const execute = vi.fn(async () => {});
-    expect(await dispatchNextOutbox(db, execute)).toBe('halted_revalidation');
+    expect(await dispatchNextOutbox(db, execute)).toBe('idle');
     expect(execute).not.toHaveBeenCalled();
     expect(await get(local.id)).toMatchObject({ status: 'dispatched', attempts: 0 });
-    expect(await get(live.id)).toMatchObject({ status: 'halted_revalidation', attempts: 0 });
+    expect(await get(live.id)).toMatchObject({ status: 'pending', attempts: 0 });
     const pendingConfig = await enqueue('mock', 'pending', 'agent_config_change');
     expect(await dispatchNextOutbox(db, execute)).toBe('halted_revalidation');
     expect(await get(pendingConfig.id)).toMatchObject({ status: 'halted_revalidation' });
@@ -159,7 +159,7 @@ describe('T041 transactional mock outbox', () => {
   });
 
   it('halts and audits when the requesting agent is disabled after approval', async () => {
-    const d = await enqueue('mock', 'pending', 'github_write', 'data');
+    const d = await enqueue('mock', 'pending', 'publish_content', 'data');
     const [agent] = await db.select().from(agents).where(eq(agents.id, 'data'));
     expect(agent).toBeDefined();
     enabledBeforeMutation.set('data', agent!.enabled);
@@ -177,7 +177,7 @@ describe('T041 transactional mock outbox', () => {
   });
 
   it('halts and escalates when the requesting agent permissions change after approval', async () => {
-    const d = await enqueue('mock', 'pending', 'github_write', 'data');
+    const d = await enqueue('mock', 'pending', 'publish_content', 'data');
     const [agent] = await db.select().from(agents).where(eq(agents.id, 'data'));
     expect(agent).toBeDefined();
     configBeforeMutation.set('data', agent!.config);
@@ -195,7 +195,7 @@ describe('T041 transactional mock outbox', () => {
   });
 
   it('does not treat presentation-only agent edits as permission changes', async () => {
-    const d = await enqueue('mock', 'pending', 'github_write', 'data');
+    const d = await enqueue('mock', 'pending', 'publish_content', 'data');
     const [agent] = await db.select().from(agents).where(eq(agents.id, 'data'));
     expect(agent).toBeDefined();
     configBeforeMutation.set('data', agent!.config);

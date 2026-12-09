@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { and, asc, desc, eq, gt, inArray, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
-import { agentConfigSchema, discordNotificationBatchSchema, policyConfigSchema, proposalSchema, type Json } from '@flux88/agents';
+import { agentConfigSchema, discordNotificationBatchSchema, githubCommentActionPayloadSchema, policyConfigSchema, proposalSchema, type Json } from '@flux88/agents';
 export { proposalSchema, type ApprovalProposal } from '@flux88/agents';
 import { AGENT_IDS, type AgentId } from '@flux88/core';
 import { mockTargetStateHash, schema, type Db } from '@flux88/db';
@@ -51,6 +51,29 @@ export function approvalBinding(request: ApprovalRequest): ApprovalBinding {
     actionPayload: request.actionPayload as Record<string, Json>,
   };
 }
+
+function githubTarget(sourceUrl: string): string | null {
+  try {
+    const url = new URL(sourceUrl);
+    const match = /^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/(?:issues|pull)\/([1-9]\d*)$/.exec(url.pathname);
+    if (url.origin !== 'https://github.com' || url.search || !match || match[1] === '.' || match[1] === '..' || match[2] === '.' || match[2] === '..') return null;
+    return `github:${match[1]}/${match[2]}#${match[3]}`;
+  } catch { return null; }
+}
+
+export async function githubCommentDraftMatches(tx: Tx, taskId: string, agentId: string, targetResource: string, rawPayload: unknown) {
+  const parsed = githubCommentActionPayloadSchema.safeParse(rawPayload);
+  if (!parsed.success) return false;
+  const [task] = await tx.select().from(schema.tasks).where(eq(schema.tasks.id, taskId));
+  const [artifact] = await tx.select().from(schema.artifacts).where(eq(schema.artifacts.id, parsed.data.draftArtifactId));
+  const [feedback] = await tx.select().from(schema.externalFeedback).where(eq(schema.externalFeedback.id, parsed.data.feedbackId));
+  return !!task && task.status === 'awaiting_approval' && !task.simulated && task.assigneeAgentId === agentId &&
+    !!artifact && !!feedback && artifact.taskId === taskId && artifact.agentId === agentId &&
+    artifact.kind === 'github_feedback_response_draft' && artifact.content === parsed.data.body &&
+    artifact.sourceFeedbackId === feedback.id && artifact.sourceUrl === feedback.sourceUrl && artifact.sourceProvenance === 'untrusted' &&
+    feedback.provider === 'github' && feedback.taskId === taskId && feedback.assigneeAgentId === agentId &&
+    feedback.state === 'linked' && feedback.provenance === 'untrusted' && githubTarget(feedback.sourceUrl) === targetResource;
+}
 async function audit(tx: Tx, action: string, id: string, actor: ApprovalActor | 'system', payload: Record<string, unknown> = {}) {
   await tx.insert(auditEvents).values({
     actorType: actor === 'system' ? 'system' : actor.kind,
@@ -80,9 +103,19 @@ export async function createApprovalRequest(db: Db | Tx, rawActor: ApprovalActor
     if (actor.kind === 'agent') {
       const [agent] = await tx.select().from(agents).where(eq(agents.id, actor.agentId)).for('share');
       if (!agent?.enabled || !policyConfigSchema.safeParse(agent.config).success) return denied(tx, 'permission_denied');
+      if (input.actionType === 'github_write') {
+        const decision = evaluatePolicy(actor.agentId, { operation: 'github_write' }, {
+          agentId: actor.agentId, enabled: agent.enabled, policy: agent.config,
+        });
+        if (decision.allowed || decision.code !== 'approval_required') return denied(tx, 'permission_denied');
+      }
     }
     const [existing] = await tx.select().from(requests).where(eq(requests.dedupeKey, key));
     if (existing) return { ok: true, value: existing };
+    if (input.actionType === 'github_write' && (actor.kind !== 'agent' || !input.taskId ||
+      !await githubCommentDraftMatches(tx, input.taskId, actor.agentId, input.targetResource, input.actionPayload))) {
+      return denied(tx, 'binding_mismatch');
+    }
     if (expiry.getTime() - Date.now() < MIN_TTL_MS) return denied(tx, 'invalid_input');
     const targetAccounts = await tx.select({ config: schema.connectorAccounts.config }).from(schema.connectorAccounts);
     const targetStateHash = input.actionType === 'external_communication' && input.batchId
@@ -276,7 +309,10 @@ export async function prepareAgentConfigChange(db: Db, id: AgentId, raw: unknown
 }
 
 /** Exact binding plus current permissions, expiry, and consumed-state are rechecked under locks. */
-export async function consumeApprovalGrant(db: Db, grant: ApprovalGrant, expected: ApprovalBinding, runId?: string):
+export async function consumeApprovalGrant(
+  db: Db, grant: ApprovalGrant, expected: ApprovalBinding, runId?: string,
+  options: { githubConnector?: 'mock' | 'github' } = {},
+):
   Promise<ApprovalResult<{ outboxId: string; agent: typeof agents.$inferSelect | null }>> {
   const binding = bindingSchema.safeParse(expected);
   if (!capabilities.has(grant) || !binding.success || (runId !== undefined && !uuid.safeParse(runId).success)) {
@@ -329,7 +365,8 @@ export async function consumeApprovalGrant(db: Db, grant: ApprovalGrant, expecte
     // Consume and enqueue together; neither survives if outbox/audit/config persistence fails.
     await tx.update(grants).set({ consumedAt: new Date(Date.now()), consumedByRunId: runId ?? null }).where(eq(grants.id, grant.id));
     const [delivery] = await tx.insert(outbox).values({
-      connector: 'mock', operation: request.actionType, grantId: grant.id,
+      connector: request.actionType === 'github_write' ? options.githubConnector ?? 'mock' : 'mock',
+      operation: request.actionType, grantId: grant.id,
       payload: { approvalRequestId: request.id, ...approvalBinding(request), expiresAt: request.expiresAt.toISOString(),
         requesterPolicyHash, targetStateHash: request.targetStateHash },
       idempotencyKey: `approval:${request.id}`, status: updatedAgent ? 'dispatched' : 'pending',
