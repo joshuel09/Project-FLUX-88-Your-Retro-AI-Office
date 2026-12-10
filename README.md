@@ -74,3 +74,8 @@ The complete browser and failure-harness commands, scenario scope, and limits ar
 ## Development flow
 
 Start work with a GitHub issue, use a feature branch, and send changes through a pull request that closes the issue. Keep `main` protected; do not commit directly to it.
+
+Codex and Claude Code use the same workflow from
+[`.agents/skills/michelle-ai-office-workflow/SKILL.md`](.agents/skills/michelle-ai-office-workflow/SKILL.md).
+Claude's generated copy lives at `.claude/skills/michelle-ai-office-workflow/SKILL.md`;
+edit the canonical Codex copy and run `python3 scripts/sync-agent-skills.py`.
