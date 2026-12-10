@@ -1,6 +1,6 @@
 ---
 name: github-workflow
-description: Track repository changes through an issue, project board, feature branch, and owner-reviewed PR. Use for implementation work, not read-only reviews.
+description: Track changes with an issue, board item, feature branch, and pull request. Use for implementation work, not read-only reviews.
 ---
 
 # GitHub development workflow
@@ -20,9 +20,10 @@ description: Track repository changes through an issue, project board, feature b
    Commits with `refs #N` in the body. Follow the identity rules in `AGENTS.md`.
 5. Push the feature branch and open a PR with `Closes #N`, a concrete summary, and relevant
    validation. For multiline bodies, use structured connector arguments or `--body-file`.
-6. Give the PR link to the owner for review and merging. Do not merge or close the PR,
-   force-push, or delete protected branches. After the owner merges, confirm the issue
-   auto-closed and move the project item to Done.
+6. Use `.agents/skills/michelle-ai-office-workflow/SKILL.md` for PR review and merge
+   authority. It defines the user's standing authorization and required checks; do not
+   ask the user to repeat it. Never bypass protections, force-push, or delete protected
+   branches. After merge, confirm the issue auto-closed and move the project item to Done.
 
 These are repository preferences, shared by both coding agents. No company-specific
 command syntax or language requirements apply. Read-only analysis needs no issue or branch.

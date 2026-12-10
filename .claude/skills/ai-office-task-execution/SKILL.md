@@ -24,9 +24,9 @@ Use this shared workflow for substantial implementation tasks in this repository
 5. Make the smallest complete change, preserve secrets, and run validation required by
    the task and project; do not skip those checks only to save time. Follow the
    repository's commit and PR conventions.
-6. Review the resulting PR and wait for required checks. If the user has authorized
-   automatic merging for this work, merge only after review finds no unresolved issues
-   and all required checks pass; otherwise leave it for the owner to merge.
+6. For PR review and merge, follow the canonical
+   `michelle-ai-office-workflow` skill. It defines standing authorization and merge
+   conditions for this project.
 
 Keep guidance shared between Codex and Claude. Do not add organization-specific shell
 syntax, language sign-offs, or other rules unless the user requests them.

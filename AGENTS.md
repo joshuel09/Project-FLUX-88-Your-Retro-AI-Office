@@ -7,9 +7,11 @@ it explicitly overrides a repository preference. Reply in English unless asked o
 
 - For repository changes, create or reuse a GitHub issue on
   https://github.com/users/joshuel09/projects/4, then use a feature branch and a PR
-  closing the issue. Read `.agents/skills/github-workflow/SKILL.md`.
+  closing the issue. Read `.agents/skills/github-workflow/SKILL.md` and
+  `.agents/skills/michelle-ai-office-workflow/SKILL.md`.
 - Read-only reviews and migration plans do not require issues or branches.
-- Never commit directly to `main`, force-push it, or delete it. The owner merges PRs.
+- Never commit directly to `main`, force-push it, or delete it. Use the shared workflow
+  skill for PR review and merge authority.
 - Commit as Josusama / 46719153+joshuel09@users.noreply.github.com. Do not change global
   git identity. Do not add co-author trailers or agent-generated attribution footers.
 
