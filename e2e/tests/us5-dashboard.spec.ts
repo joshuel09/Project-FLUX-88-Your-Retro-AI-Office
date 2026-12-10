@@ -71,7 +71,8 @@ test('integrations page distinguishes simulated status and sanitized delivery er
   ] } }));
   await page.goto('/clock-tower/integrations');
   await expect(page.getByRole('heading', { level: 1, name: 'Integrations Health' })).toBeVisible();
-  await expect(page.getByText('Simulated; no provider probe was made')).toBeVisible();
+  await expect(page.getByText('Simulated; no provider probe was made')).toHaveCount(2);
+  await expect(page.getByText('Simulated; no provider probe was made').first()).toBeVisible();
   await expect(page.getByText('authentication_failed')).toBeVisible();
   await expect(page.getByText('Check the connector credentials, then retry.')).toBeVisible();
   await expectNoA11yViolations(page);
