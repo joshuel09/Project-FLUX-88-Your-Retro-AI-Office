@@ -56,7 +56,7 @@
 
 ## Phase 6: Polish and release validation
 
-- [ ] T016 Update `specs/002-github-discord/quickstart.md` and `README.md` with least-privilege credential setup, explicit scope approval, mock/live behavior, and secret handling (FR-P3-001, FR-P3-006, FR-P3-008, FR-P3-009, FR-P3-012, FR-P3-013).
+- [x] T016 Update `specs/002-github-discord/quickstart.md` and `README.md` with least-privilege credential setup, explicit scope approval, mock/live behavior, and secret handling (FR-P3-001, FR-P3-006, FR-P3-008, FR-P3-009, FR-P3-012, FR-P3-013).
 - [ ] T017 Expose connector sync/delivery health and sanitized failure status in `apps/api/src/routes/integrations.ts` and `apps/web/app/(office)/clock-tower/integrations/page.tsx`; cover owner access, redacted errors, and mock mode in route/UI tests (FR-P3-010).
 - [ ] T018 Run all acceptance flows from `specs/002-github-discord/quickstart.md` with mock providers and the disposable integration database; run the dashboard accessibility release gate and record verified results (SC-P3-001, SC-P3-002, SC-P3-003, SC-P3-004, SC-P3-005, SC-P3-006, SC-P3-007).
 
