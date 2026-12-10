@@ -58,6 +58,25 @@ test('agent detail shows permissions and blocks policy edits', async ({ page }) 
   await expectNoA11yViolations(page);
 });
 
+test('integrations page distinguishes simulated status and sanitized delivery errors', async ({ page }) => {
+  await page.route('**/api/v1/integrations', (route) => route.fulfill({ json: { items: [
+    { id: 'github-1', provider: 'github', mode: 'read_only', adapterMode: 'mock', availability: 'simulated',
+      status: 'error', message: 'Most recent delivery needs attention.', healthSimulated: true, mock: true,
+      error: { code: 'authentication_failed', message: 'The provider rejected the configured credentials.', recovery: 'Check the connector credentials, then retry.' },
+      recovery: 'Check the connector credentials, then retry.', capabilityNote: 'GitHub feedback polling is not wired.',
+      lastSyncAt: null, lastDeliveryAt: '2026-12-09T12:34:00.000Z' },
+    { id: 'trello-1', provider: 'trello', mode: 'read_only', adapterMode: 'mock', availability: 'simulated',
+      status: 'mock', message: 'Fixture status.', healthSimulated: true, mock: true,
+      error: null, recovery: null, capabilityNote: null, lastSyncAt: null, lastDeliveryAt: null },
+  ] } }));
+  await page.goto('/clock-tower/integrations');
+  await expect(page.getByRole('heading', { level: 1, name: 'Integrations Health' })).toBeVisible();
+  await expect(page.getByText('Simulated; no provider probe was made')).toBeVisible();
+  await expect(page.getByText('authentication_failed')).toBeVisible();
+  await expect(page.getByText('Check the connector credentials, then retry.')).toBeVisible();
+  await expectNoA11yViolations(page);
+});
+
 test('reduced-motion toggle disables the CRT overlay', async ({ page }) => {
   const overlay = page.locator('.crt-overlay');
   await expect(overlay).toBeVisible();

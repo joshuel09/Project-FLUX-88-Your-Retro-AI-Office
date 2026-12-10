@@ -66,7 +66,7 @@ export function createApp(deps: AppDeps = {}) {
   protectedApi.route('/notifications', notificationRoutes(db));
   protectedApi.route('/memory', memoryRoutes(db));
   protectedApi.route('/events', eventsRoutes());
-  protectedApi.route('/integrations', integrationRoutes(db));
+  protectedApi.route('/integrations', integrationRoutes(db, config));
   protectedApi.route('/feedback', feedbackRoutes(db));
   app.route('/api/v1', protectedApi);
 
