@@ -4,7 +4,9 @@ FLUX-88 is a self-hosted, single-owner AI office with a retro dashboard. It is b
 
 ## Status
 
-FLUX-88 is a **mock-first implementation with opt-in Claude execution**. It includes a dashboard with nine office areas, 18 configured agent profiles, DOC task delegation, a Memory Vault, an owner approval inbox, and mock connector health. The worker uses the deterministic mock LLM by default; setting the Claude environment variables enables bounded live model calls through the same provider interface. GitHub, Discord, and Trello connectors still use mock data, and agents do not have live external-action tools.
+FLUX-88 is **mock-first, with opt-in Claude execution and guarded live connector paths**. It includes a dashboard with nine office areas, 18 configured agent profiles, DOC task delegation, a Memory Vault, and an owner approval inbox. The worker uses the deterministic mock LLM by default; setting the Claude environment variables enables bounded live model calls through the same provider interface.
+
+GitHub feedback sync is currently fixture-backed; the bounded GitHub read client is not wired into a live polling worker. The live GitHub path only posts an exact, owner-approved comment through the grant-bound outbox. That writer also requires the GitHub connector account to be `write_enabled`, but the app has no owner-facing control for changing that mode yet, so live GitHub comments remain unavailable through the supported UI. Discord can deliver exact owner-approved notifications when live mode is configured. Discord interactions use a separate signed endpoint. Trello remains mock-only, and agents have no direct external-action tools. See the [Phase 3 setup and validation guide](specs/002-github-discord/quickstart.md) for requirements and limits.
 
 See the [release gate](docs/release-gate.md) for verified scenarios and limits, and the [Phase 1 demo script](docs/demo-phase-1.md) for a guided walkthrough.
 
@@ -32,6 +34,8 @@ Open [http://localhost:3000](http://localhost:3000). On first run, enter your em
 `env.example` lists local demo defaults, including a separate worker login. Copying a `.env` file alone does not load overrides into the processes; the commands above export those values in the shell. The worker refuses to start until its login is provisioned after migrations. Before exposing a deployment beyond local demo use, set unique database credentials and generate a new `SESSION_SECRET`. Do not add real credentials to the repository.
 
 To opt into Claude, put `MOCK_LLM=false`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, and the model's input/output cost rates in your local `.env`, then restart the app. Cost rates are cents per million tokens and are configured explicitly to avoid stale built-in pricing. The runner reports the resulting estimate rounded up to whole cents. Keep `.env` private; no live key is needed for mock mode.
+
+GitHub and Discord credentials are separate from Claude model credentials. Keep both connectors in mock mode unless you have reviewed the [Phase 3 setup guide](specs/002-github-discord/quickstart.md); live GitHub comment delivery currently has an additional connector-mode enablement gap.
 
 Stop the app with `Ctrl+C`; stop the database services with `pnpm db:down`. Compose keeps its named data volumes unless you remove them separately.
 
