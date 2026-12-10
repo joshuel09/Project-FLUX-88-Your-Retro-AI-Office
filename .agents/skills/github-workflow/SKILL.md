@@ -23,7 +23,7 @@ description: Track changes with an issue, board item, feature branch, and pull r
 6. Use `.agents/skills/michelle-ai-office-workflow/SKILL.md` for PR review and merge
    authority. It defines the user's standing authorization and required checks; do not
    ask the user to repeat it. Never bypass protections, force-push, or delete protected
-   branches. After merge, confirm the issue auto-closed and move the project item to Done.
+   branches. After the authorized merge, confirm the issue auto-closed and move the project item to Done.
 
 These are repository preferences, shared by both coding agents. No company-specific
 command syntax or language requirements apply. Read-only analysis needs no issue or branch.
