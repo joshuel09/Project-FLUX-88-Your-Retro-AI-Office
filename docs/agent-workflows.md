@@ -4,6 +4,48 @@
 The FLUX runtime constitution is `.specify/memory/constitution.md`; execution differences
 are documented in `.specify/agent-compatibility.md`.
 
+## Instruction and skill inventory
+
+| Source | Role and authority |
+|---|---|
+| `AGENTS.md` | Shared repository instructions for both agents: development workflow, quality bar, security boundaries, and skill maintenance. |
+| `CLAUDE.md` | Claude Code entry point; delegates shared standards to `AGENTS.md` and points to generated Claude skills. |
+| `.agents/skills/<name>/SKILL.md` | Canonical skill source used by Codex and as input to generated Claude skill copies. |
+| `.claude/skills/<name>/SKILL.md` | Generated, tracked Claude Code copies. Do not edit directly; parity is checked in CI. |
+| `.specify/agent-compatibility.md` | Spec Kit invocation, helper, integration-default, and hook guidance shared across agents. |
+| `.specify/integrations/{codex,claude}.manifest.json` | Spec Kit adapter registration metadata; does not replace shared instructions or prove interactive behavior. |
+| `specs/` and `.specify/templates/` | Shared feature requirements and templates; both agents use the same artifacts. |
+
+Canonical skills currently present (13):
+
+| Skill | Purpose |
+|---|---|
+| `ai-office-task-execution` | Implement or hand off repository tasks with either agent. |
+| `github-workflow` | Issue, board, branch, and PR tracking for implementation work. |
+| `michelle-ai-office-workflow` | Shared development, review, CodeRabbit, and merge workflow. |
+| `speckit-analyze` | Cross-artifact quality and consistency analysis. |
+| `speckit-checklist` | Create a feature-specific review checklist. |
+| `speckit-clarify` | Identify and resolve underspecified requirements. |
+| `speckit-constitution` | Create or update project principles. |
+| `speckit-converge` | Compare implementation with a feature plan and add remaining tasks. |
+| `speckit-implement` | Execute generated implementation tasks. |
+| `speckit-plan` | Generate design and implementation planning artifacts. |
+| `speckit-specify` | Create or update a feature specification. |
+| `speckit-tasks` | Generate dependency-ordered implementation tasks. |
+| `speckit-taskstoissues` | Convert feature tasks to actionable GitHub issues. |
+
+The documented agent-specific behavior is limited to invoking skills (`/speckit-*` in
+Claude Code versus `$speckit-*` or a skill name in Codex) and selecting Spec Kit's
+integration: Claude is the installed `auto` default; automated Codex runs must select
+`integration: codex`. Both agents share the same workflow rules, constitution, templates,
+skills, and feature artifacts. There is no evidence here of a behavioral guarantee from
+the agent applications themselves; fresh interactive sessions still need smoke checks.
+
+Older instructions conflicted over mandated language and company command conventions.
+Those policies are deliberately absent from the shared `AGENTS.md` and canonical skills;
+the user's current request remains authoritative. Spec Kit does not imply OpenSpec support:
+OpenSpec is not installed or configured in this repository.
+
 ## Skills and upgrades
 
 Edit `.agents/skills/<name>/SKILL.md`, then run:
