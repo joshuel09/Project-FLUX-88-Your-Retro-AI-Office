@@ -1,6 +1,6 @@
 ---
 name: "speckit-implement"
-description: "Execute the implementation plan by processing and executing all tasks defined in tasks.md"
+description: "Use when implementing a feature by executing its dependency-ordered tasks.md."
 metadata:
   compatibility: "Requires spec-kit project structure with .specify/ directory"
   author: "github-spec-kit"

@@ -1,6 +1,6 @@
 ---
 name: "speckit-taskstoissues"
-description: "Convert existing tasks into actionable, dependency-ordered GitHub issues for the feature based on available design artifacts."
+description: "Use when converting a feature's existing task plan into dependency-ordered GitHub issues."
 metadata:
   compatibility: "Requires spec-kit project structure with .specify/ directory"
   author: "github-spec-kit"

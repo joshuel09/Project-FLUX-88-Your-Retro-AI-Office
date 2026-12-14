@@ -1,6 +1,6 @@
 ---
 name: "speckit-checklist"
-description: "Generate a custom checklist for the current feature based on user requirements."
+description: "Use when a custom review checklist is needed for the current feature and user requirements."
 metadata:
   compatibility: "Requires spec-kit project structure with .specify/ directory"
   author: "github-spec-kit"

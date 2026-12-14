@@ -1,6 +1,6 @@
 ---
 name: "speckit-clarify"
-description: "Identify underspecified areas in the current feature spec by asking up to 5 highly targeted clarification questions and encoding answers back into the spec."
+description: "Use when a feature spec has underspecified areas that need up to 5 targeted questions encoded back into the spec."
 metadata:
   compatibility: "Requires spec-kit project structure with .specify/ directory"
   author: "github-spec-kit"
