@@ -51,6 +51,7 @@ OpenSpec is not installed or configured in this repository.
 Edit `.agents/skills/<name>/SKILL.md`, then run:
 
 ```sh
+python3 scripts/validate-agent-skills.py
 python3 scripts/sync-agent-skills.py
 python3 scripts/sync-agent-skills.py --check
 python3 -m unittest discover -s scripts -p 'test_*.py'
@@ -58,6 +59,9 @@ python3 -m unittest discover -s scripts -p 'test_*.py'
 
 Claude copies are generated and tracked. CI rejects missing, changed, or unexpected
 copies. Local Claude settings and `.codex/` configuration stay ignored.
+The metadata validator requires a matching `name`, a non-empty `description`, and an
+activation cue such as “Use when”, “Use for”, or “Use after” within `description`. Both
+agents use that standard field for skill selection; no custom trigger key is added.
 After upstream Spec Kit upgrades, inspect local customizations reported by
 `specify integration status`, reconcile the canonical copies, and regenerate Claude
 copies. The installation manifests intentionally retain upstream fingerprints.

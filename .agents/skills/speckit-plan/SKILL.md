@@ -1,6 +1,6 @@
 ---
 name: "speckit-plan"
-description: "Execute the implementation planning workflow using the plan template to generate design artifacts."
+description: "Use when planning an approved feature and generating design artifacts from the plan template."
 metadata:
   compatibility: "Requires spec-kit project structure with .specify/ directory"
   author: "github-spec-kit"

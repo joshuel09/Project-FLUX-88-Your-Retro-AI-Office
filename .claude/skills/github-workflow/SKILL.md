@@ -1,6 +1,6 @@
 ---
 name: github-workflow
-description: Track changes with an issue, board item, feature branch, and pull request. Use for implementation work, not read-only reviews.
+description: Use for implementation work that needs issue, board, feature branch, and pull request tracking; read-only reviews do not need this workflow.
 ---
 
 # GitHub development workflow
