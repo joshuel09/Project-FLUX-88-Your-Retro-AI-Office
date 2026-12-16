@@ -46,6 +46,41 @@ Those policies are deliberately absent from the shared `AGENTS.md` and canonical
 the user's current request remains authoritative. Spec Kit does not imply OpenSpec support:
 OpenSpec is not installed or configured in this repository.
 
+## Skill discovery and fallback
+
+This repository's project skills are stored at `.agents/skills/<name>/SKILL.md` for
+Codex and `.claude/skills/<name>/SKILL.md` for Claude Code. The Codex directory is
+canonical; the Claude directory is generated and checked for parity. Codex also
+supports user skills in `~/.agents/skills/`. Claude Code has project and personal
+skill locations, plus nested and explicitly added directories. These additional
+locations are agent-local and are outside this repository's parity check.
+
+Skill discovery belongs to the running agent session. In Codex, `/skills` shows the
+session's skill picker and `$skill-name` invokes a selected skill. Codex CLI 0.176.0 and
+later omits descriptions from the initial model list by default, so a task matching only
+a description may not select the skill; use its name or the picker. If an installed skill
+does not appear, restart Codex. Claude Code lists skills in `/skills`, can select them
+automatically, and accepts explicit `/skill-name` invocation. If a changed or new
+project skill does not appear, run `/reload-skills`. A file on disk alone does not prove
+that the current session discovered or loaded it. See the [Codex skill guide](https://developers.openai.com/codex/skills)
+and [Claude Code skills guide](https://code.claude.com/docs/en/skills) for current
+locations and runtime behavior.
+
+If a requested skill is missing or unavailable:
+
+1. Check Codex `/skills` or Claude Code `/skills`, then check the expected project
+   `SKILL.md` path.
+2. If the canonical file exists but the agent did not discover it, read it directly and follow its
+   task-relevant guidance; do not claim it was invoked by the agent.
+3. Continue with `AGENTS.md`, the task acceptance criteria, the constitution, and other
+   available project docs. State the missing skill only when it limits the work.
+4. If the missing item is a required tool, integration, or permission rather than skill
+   text, identify that concrete blocker and complete any independent work.
+
+Do not silently install a skill globally or change agent settings to make a missing
+skill appear. For a new repository skill, edit the canonical `.agents/skills/` source
+and use the checked-in generator to refresh the Claude copy.
+
 ## Skills and upgrades
 
 Edit `.agents/skills/<name>/SKILL.md`, then run:
