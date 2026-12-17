@@ -1,0 +1,54 @@
+name: Implementation task
+description: Propose a scoped product or tooling change.
+title: "Task: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the outcome, scope, acceptance criteria, risks, and verification plan.
+        If there are no known risks, write “None identified.”
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What outcome should this task deliver?
+      placeholder: State the intended result in a few sentences.
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What should change, and what boundaries should the implementer preserve?
+      placeholder: List the affected areas and relevant constraints.
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: Acceptance criteria
+      description: What observable conditions will show this task is complete?
+      placeholder: Use a checklist of specific outcomes.
+    validations:
+      required: true
+
+  - type: textarea
+    id: risks
+    attributes:
+      label: Risks
+      description: Note likely risks or write “None identified.”
+      placeholder: Include migration, security, compatibility, or user-impact risks when relevant.
+    validations:
+      required: true
+
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification plan
+      description: How should the change be checked?
+      placeholder: List relevant tests, reviews, or manual checks.
+    validations:
+      required: true
