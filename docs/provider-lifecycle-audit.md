@@ -1,9 +1,8 @@
 # Provider timeout and cancellation audit
 
-**Status:** audit verified against repository commit `e5783f404a9ab04379a7fba86b92c160698be18f`.
-This note records current behavior and gaps; it does not claim cancellation is implemented.
+**Audit baseline:** repository commit `e5783f404a9ab04379a7fba86b92c160698be18f`.
 
-## Current behavior
+## Behavior at the audit baseline
 
 - `LLMProvider.complete` accepts a request without an `AbortSignal` (`packages/llm/src/provider.ts`).
 - `ClaudeProvider` configures the Anthropic SDK timeout to 60 seconds by default and disables SDK retries so the durable task runner owns retries (`packages/llm/src/claude.ts`).
@@ -18,6 +17,8 @@ This note records current behavior and gaps; it does not claim cancellation is i
 - `apps/worker/src/runner/claude.integration.test.ts` checks provider retry and successful result recording.
 - `apps/worker/src/runner/budgets.integration.test.ts` covers token budget behavior. No test holds a provider request open while the task is canceled or the worker shuts down.
 
-## Follow-up
+## Cancellation implementation
 
-Issue [#128](https://github.com/joshuel09/Project-FLUX-88-Your-Retro-AI-Office/issues/128) tracks propagating cancellation to active provider requests and adding a regression test. The roadmap's next item, #12, tracks cancellation-during-request coverage. Keep the audit finding separate from any implementation claim until that work is merged and verified.
+The implementation for issue [#128](https://github.com/joshuel09/Project-FLUX-88-Your-Retro-AI-Office/issues/128) propagates an `AbortSignal` through `LLMProvider.complete`. The runner aborts it when the runtime budget expires, when a database poll observes that the task is no longer running, or when the worker's shutdown signal fires. Claude forwards the signal to the SDK request. A task canceled or paused during the request is recorded and not retried; shutdown leaves the run in progress for startup reconciliation.
+
+Regression coverage holds provider calls open while canceling a task or shutting down the worker, then verifies abort behavior and that no artifact is written. A separate Claude provider test verifies that caller abort reaches the active HTTP request. Task status polling has up to 100 ms detection latency. The guard checks status again before result processing; writes already underway after that check are not a single transaction with task cancellation.

@@ -29,7 +29,7 @@ import { buildFeedbackDraftPrompt, listLinkedFeedbackForTask, parseFeedbackDraft
 
 class RunFailure extends Error {
   constructor(
-    public readonly code: 'budget_exceeded' | 'runtime_exceeded' | 'provider_error' | 'proposal_rejected' | 'drafts_rejected',
+    public readonly code: 'budget_exceeded' | 'runtime_exceeded' | 'task_canceled' | 'task_paused' | 'worker_shutdown' | 'provider_error' | 'proposal_rejected' | 'drafts_rejected',
     public readonly usage?: CompletionResult['usage'],
   ) {
     super(code);
@@ -47,13 +47,53 @@ function githubTarget(sourceUrl: string): string | null {
 
 async function completeWithinBudget(
   deps: WorkerDeps,
+  taskId: string,
   agentId: string,
   prompt: string,
   budgets: { maxTokensPerRun: number; maxRuntimeMs: number },
 ): Promise<CompletionResult> {
+  const controller = new AbortController();
   let timer: NodeJS.Timeout | undefined;
+  let cancellationPoll: NodeJS.Timeout | undefined;
+  let checkingCancellation = false;
+  let monitoringTask = true;
+  let shutdownListener: (() => void) | undefined;
+  let rejectCancellation!: (reason: unknown) => void;
+  const cancellation = new Promise<never>((_, reject) => { rejectCancellation = reject; });
+  const stopForShutdown = () => {
+    rejectCancellation(new RunFailure('worker_shutdown'));
+    controller.abort();
+  };
+  if (deps.shutdownSignal?.aborted) stopForShutdown();
+  else if (deps.shutdownSignal) {
+    shutdownListener = stopForShutdown;
+    deps.shutdownSignal.addEventListener('abort', shutdownListener, { once: true });
+  }
+  const checkTaskCancellation = async () => {
+    if (!monitoringTask || checkingCancellation) return;
+    checkingCancellation = true;
+    try {
+      const current = await getTask(deps.db, taskId);
+      if (!current || current.status !== 'running') {
+        rejectCancellation(new RunFailure(current?.status === 'canceled' ? 'task_canceled' : 'task_paused'));
+        controller.abort();
+        return;
+      }
+    } catch (error) {
+      controller.abort();
+      rejectCancellation(error);
+      return;
+    } finally {
+      checkingCancellation = false;
+    }
+    if (monitoringTask) cancellationPoll = setTimeout(() => { void checkTaskCancellation(); }, 100);
+  };
+  cancellationPoll = setTimeout(() => { void checkTaskCancellation(); }, 100);
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new RunFailure('runtime_exceeded')), budgets.maxRuntimeMs);
+    timer = setTimeout(() => {
+      reject(new RunFailure('runtime_exceeded'));
+      controller.abort();
+    }, budgets.maxRuntimeMs);
   });
   try {
     const result = await Promise.race([
@@ -61,15 +101,24 @@ async function completeWithinBudget(
         agentId,
         prompt,
         maxTokens: budgets.maxTokensPerRun,
+        signal: controller.signal,
       }),
       timeout,
+      cancellation,
     ]);
+    const current = await getTask(deps.db, taskId);
+    if (!current || current.status !== 'running') {
+      throw new RunFailure(current?.status === 'canceled' ? 'task_canceled' : 'task_paused');
+    }
     if (result.usage.inputTokens + result.usage.outputTokens > budgets.maxTokensPerRun) {
       throw new RunFailure('budget_exceeded', result.usage);
     }
     return result;
   } finally {
+    monitoringTask = false;
     clearTimeout(timer);
+    clearTimeout(cancellationPoll);
+    if (shutdownListener) deps.shutdownSignal?.removeEventListener('abort', shutdownListener);
   }
 }
 
@@ -208,7 +257,8 @@ export async function runAgentTask(deps: WorkerDeps, taskId: string): Promise<vo
     const feedbackPrompt = buildFeedbackDraftPrompt(taskText, feedback);
     const promptContext = await assembleAgentPrompt(deps.db, agentId, policy, feedbackPrompt);
     const prompt = promptContext.prompt;
-    const result = await completeWithinBudget(deps, agentId, prompt, budgets);
+    const result = await completeWithinBudget(deps, taskId, agentId, prompt, budgets);
+    if (deps.shutdownSignal?.aborted) return;
     const durationMs = Date.now() - started;
     await persistAgentMemoryWrites(
       deps.db,
@@ -288,8 +338,22 @@ export async function runAgentTask(deps: WorkerDeps, taskId: string): Promise<vo
 
     if (task.parentTaskId) await afterSubtaskSettled(deps, task.parentTaskId);
   } catch (error) {
+    if (deps.shutdownSignal?.aborted || (error instanceof RunFailure && error.code === 'worker_shutdown')) return;
     const durationMs = Date.now() - started;
-    const code = error instanceof RunFailure ? error.code : 'provider_error';
+    const currentTask = await getTask(deps.db, taskId);
+    const code = !currentTask || currentTask.status === 'canceled'
+      ? 'task_canceled'
+      : currentTask.status !== 'running'
+        ? 'task_paused'
+        : error instanceof RunFailure ? error.code : 'provider_error';
+    if (code === 'task_canceled' || code === 'task_paused') {
+      await finishRun(deps.db, run.id, { status: 'failed', error: code, durationMs });
+      await writeAudit(deps.db, {
+        actorType: 'system', actorId: 'worker', action: code === 'task_canceled' ? 'run.canceled' : 'run.paused', targetType: 'task', targetId: taskId,
+        payload: { agentId, attempt },
+      });
+      return;
+    }
     if (error instanceof RunFailure && error.code === 'budget_exceeded') {
       const usage = error.usage;
       await finishRun(deps.db, run.id, {

@@ -39,7 +39,7 @@ export class ClaudeProvider implements LLMProvider {
       max_tokens: request.maxTokens,
       ...(request.system ? { system: request.system } : {}),
       messages: [{ role: 'user', content: request.prompt }],
-    });
+    }, request.signal ? { signal: request.signal } : undefined);
 
     const content = message.content
       .filter((block): block is Anthropic.TextBlock => block.type === 'text')

@@ -29,10 +29,12 @@ await assertWorkerDatabaseRole(db);
 const bundle = createQueueBundle(config.REDIS_URL);
 
 const provider = createLlmProvider(config);
+const shutdownController = new AbortController();
 
 const deps: WorkerDeps = {
   db,
   provider,
+  shutdownSignal: shutdownController.signal,
   publish: bundle.publish,
   enqueueOrchestrate: bundle.enqueueOrchestrate,
   enqueueRun: bundle.enqueueRun,
@@ -70,6 +72,7 @@ console.log(
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
     console.log(`[flux88-worker] ${signal} received, shutting down`);
+    shutdownController.abort();
     void Promise.all([dispatcher.close(), githubCommentDispatcher?.close(), reminderScheduler?.close(), discordDispatcher?.close(), bundle.close()]).finally(() => process.exit(0));
   });
 }

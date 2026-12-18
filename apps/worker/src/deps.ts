@@ -13,6 +13,8 @@ export interface WorkerEvent {
 export interface WorkerDeps {
   db: Db;
   provider: LLMProvider;
+  /** Aborted during graceful worker shutdown so active provider calls can stop. */
+  shutdownSignal?: AbortSignal;
   /** Publish onto the API's SSE bus (Redis pub/sub in production). */
   publish: (event: WorkerEvent) => Promise<void>;
   /** Enqueue DOC decomposition for a task. Must be idempotent per task. */
