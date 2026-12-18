@@ -1,0 +1,57 @@
+name: Bug report
+description: Report unexpected behavior with clear reproduction details.
+title: "Bug: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share enough detail to reproduce the problem. Do not include passwords, tokens,
+        private keys, or other sensitive account data.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What is broken?
+      placeholder: Describe the unexpected behavior briefly.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction-steps
+    attributes:
+      label: Steps to reproduce
+      description: List the steps that consistently produce the problem.
+      placeholder: |
+        1. Start ...
+        2. Open ...
+        3. Select ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected-behavior
+    attributes:
+      label: Expected behavior
+      description: What should have happened?
+      placeholder: Describe the expected result.
+    validations:
+      required: true
+
+  - type: textarea
+    id: observed-behavior
+    attributes:
+      label: Observed behavior
+      description: What happened instead?
+      placeholder: Describe what you saw, including relevant error text with secrets removed.
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment and version details (optional)
+      description: Add relevant app, OS, browser, or dependency versions.
+      placeholder: Include only details needed to reproduce the problem.
+    validations:
+      required: false
