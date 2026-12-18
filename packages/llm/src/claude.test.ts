@@ -87,4 +87,28 @@ describe('ClaudeProvider', () => {
     await expect(provider.complete({ agentId: 'marty', prompt: 'Run.', maxTokens: 64 })).rejects.toThrow();
     expect(attempts).toBe(1);
   });
+
+  it('aborts an active HTTP request when the caller signal is aborted', async () => {
+    let signal: AbortSignal | undefined;
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => { markStarted = resolve; });
+    const provider = new ClaudeProvider({
+      ...providerOptions,
+      fetch: async (_input, init) => {
+        signal = init?.signal as AbortSignal | undefined;
+        markStarted();
+        return new Promise<Response>((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new DOMException('Request aborted', 'AbortError')), { once: true });
+        });
+      },
+    });
+    const controller = new AbortController();
+    const pending = provider.complete({ agentId: 'marty', prompt: 'Wait.', maxTokens: 64, signal: controller.signal });
+    await started;
+
+    controller.abort();
+
+    expect(signal?.aborted).toBe(true);
+    await expect(pending).rejects.toThrow();
+  });
 });

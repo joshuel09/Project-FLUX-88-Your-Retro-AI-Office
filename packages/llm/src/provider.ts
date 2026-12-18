@@ -20,6 +20,8 @@ export interface CompletionRequest {
   system?: string;
   prompt: string;
   maxTokens: number;
+  /** Aborts an in-flight provider request when its task is canceled or expires. */
+  signal?: AbortSignal;
 }
 
 export interface CompletionResult {

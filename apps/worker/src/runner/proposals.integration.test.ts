@@ -58,6 +58,6 @@ describe('T042 proposed-action runner', () => {
     }
     await runAgentTask({ ...deps, provider: new CancelingProvider() }, task.id);
     expect((await getTask(db, task.id))?.status).toBe('canceled');
-    expect(await listRuns(db, task.id)).toMatchObject([{ status: 'failed', error: 'proposal_rejected' }]);
+    expect(await listRuns(db, task.id)).toMatchObject([{ status: 'failed', error: 'task_canceled' }]);
   });
 });
