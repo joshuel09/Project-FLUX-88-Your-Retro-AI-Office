@@ -65,6 +65,24 @@ Those policies are deliberately absent from the shared `AGENTS.md` and canonical
 the user's current request remains authoritative. Spec Kit does not imply OpenSpec support:
 OpenSpec is not installed or configured in this repository.
 
+## Capability status labels
+
+Use these labels when describing product capabilities in project documentation:
+
+- **Implemented** — behavior exists in the current code and is supported by relevant tests
+  or a reproducible verification step. Link both when available.
+- **Partial** — some behavior exists, but a documented part of the requirement is missing
+  or constrained. Name the working portion and the remaining gap.
+- **Planned** — described in a requirement, specification, issue, roadmap, or design, with no
+  verified implementation yet. Link the source and do not describe it as available behavior.
+- **Unavailable** — no supported implementation or committed plan is known. State what was
+  searched and the scope of that check; avoid implying a universal absence from a bounded audit.
+
+A specification, task checklist, issue, mock, or UI placeholder alone is not evidence of an
+implemented capability. Recheck the relevant code and tests before changing a status label.
+When evidence is incomplete or mixed, use **Partial** and state the uncertainty rather than
+claiming full support.
+
 ## Skill discovery and fallback
 
 This repository's project skills are stored at `.agents/skills/<name>/SKILL.md` for
