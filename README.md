@@ -79,3 +79,20 @@ Codex and Claude Code use the same workflow from
 [`.agents/skills/michelle-ai-office-workflow/SKILL.md`](.agents/skills/michelle-ai-office-workflow/SKILL.md).
 Claude's generated copy lives at `.claude/skills/michelle-ai-office-workflow/SKILL.md`;
 edit the canonical Codex copy and run `python3 scripts/sync-agent-skills.py`.
+
+### Codex and Claude Code quickstart
+
+1. Open this repository in Codex or Claude Code and read `AGENTS.md` and the issue you are
+   working on.
+2. Load the shared workflow skill: in Codex, select `$michelle-ai-office-workflow`; in
+   Claude Code, use `/michelle-ai-office-workflow` or select it from `/skills`.
+3. Use the shared issue, feature branch, and pull request workflow. For Spec Kit work, read
+   `.specify/agent-compatibility.md` and use the same `specs/` artifacts with the
+   agent-specific integration described there.
+4. Run checks appropriate to the change and report their results in the pull request. Follow
+   the shared skill for review and merge handling.
+
+The skill in `.agents/skills/` is canonical; Claude's `.claude/skills/` copy is generated.
+See [`docs/agent-workflows.md`](docs/agent-workflows.md) for discovery behavior and fallback
+steps, and the [platform quickstart](specs/001-flux-88-platform/quickstart.md) for detailed
+local setup and validation.
