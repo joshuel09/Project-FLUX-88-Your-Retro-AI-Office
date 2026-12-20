@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 
 import type { AgentId, TaskStatus } from '@flux88/core';
 import {
@@ -242,6 +242,18 @@ export async function createArtifact(
   db: Db,
   values: { taskId: string; agentId?: AgentId; kind: string; title: string; content: string; simulated?: boolean },
 ) {
+  if (values.kind === 'text') {
+    const idempotencyKey = `task-result:${values.taskId}`;
+    const [created] = await db.insert(artifacts).values({ ...values, idempotencyKey })
+      .onConflictDoNothing({ target: artifacts.idempotencyKey, where: isNotNull(artifacts.idempotencyKey) })
+      .returning();
+    if (created) return created;
+    const [existing] = await db.select().from(artifacts)
+      .where(eq(artifacts.idempotencyKey, idempotencyKey))
+      .limit(1);
+    if (!existing) throw new Error('task result artifact conflict without an existing result');
+    return existing;
+  }
   const [row] = await db.insert(artifacts).values(values).returning();
   return row;
 }
