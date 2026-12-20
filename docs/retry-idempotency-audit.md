@@ -10,8 +10,8 @@
 - **External action delivery:** the outbox has unique idempotency and grant constraints. Approval grants are single-use. The GitHub comment dispatcher records uncertain POST results as failed and does not retry them, avoiding a possible duplicate public write. See `apps/worker/src/github-comments.integration.test.ts`.
 - **Feedback drafts and memory:** feedback draft artifacts have a unique `(source_feedback_id, kind)` constraint and retry/restart coverage. Memory writes use scoped dedupe hashes and transaction locks.
 
-## Verified gap
+## Result artifact recovery
 
-Ordinary final text results are inserted by `createArtifact` without an idempotency key. If a worker crashes after that insert but before the run/task completion state is fully committed, startup recovery can launch a new attempt and create a second plain `text` artifact for the same task. The artifacts table only adds a uniqueness constraint for feedback draft kinds. This is a duplicate task effect despite the queue/run and approval safeguards above.
+PR [#137](https://github.com/joshuel09/Project-FLUX-88-Your-Retro-AI-Office/pull/137) adds a stable `task-result:<taskId>` idempotency key for ordinary text result artifacts and a unique database index. The migration assigns that key to the earliest existing text result per task while preserving all historical rows. Later retries and recovery reuse the canonical artifact. Regression tests cover recovery after a prior artifact write and concurrent inserts. Existing duplicates from before the migration remain as historical rows; no artifact is deleted.
 
-Issue [#135](https://github.com/joshuel09/Project-FLUX-88-Your-Retro-AI-Office/issues/135) tracks making result artifact persistence idempotent and adding a crash-window regression test. Roadmap item 14 remains incomplete until that gap is resolved and verified.
+Roadmap item 14 can be marked complete after PR #137 passes CI and is merged.
