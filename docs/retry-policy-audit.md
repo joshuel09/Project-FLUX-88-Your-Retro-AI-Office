@@ -8,7 +8,7 @@
 
 | Failure | Current handling |
 |---|---|
-| Provider rejection / other provider error | Retried up to the computed limit; no transient vs permanent classification. |
+| Unhandled error in the run (including provider rejection and persistence errors) | Retried up to the computed limit; no transient vs permanent classification. |
 | Runtime timeout | Same ordinary retry path. |
 | Invalid feedback draft output (`drafts_rejected`) | Same ordinary retry path. |
 | Over token budget | Halted and task blocked; no retry. |
