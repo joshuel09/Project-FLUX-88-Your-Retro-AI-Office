@@ -13,6 +13,7 @@ import { MAX_DELEGATION_DEPTH } from '@flux88/core/task-machine';
 import {
   createTask,
   getTask,
+  listAudit,
   listRuns,
   listSubtasks,
   listTasks,
@@ -241,5 +242,51 @@ describe('US1 — delegated task execution (scenario 1, mock mode)', () => {
     const after = await getTask(db, circular.id);
     expect(after?.status).toBe('blocked');
     expect(after?.blockedReason).toContain('circular');
+  });
+
+  it('blocks a cyclic dependency plan and reports the refusal to the owner', async () => {
+    const cycleReason = 'dependency cycle refused in decomposition plan';
+    const cyclicDeps: WorkerDeps = {
+      ...deps,
+      provider: {
+        name: 'mock',
+        complete: async () => ({
+          content: JSON.stringify({
+            subtasks: [
+              { title: 'Research dependencies', assignee: 'eleven', dependsOn: [1] },
+              { title: 'Implement dependencies', assignee: 'marty', dependsOn: [0] },
+            ],
+          }),
+          usage: { inputTokens: 1, outputTokens: 1, costCents: 0 },
+        }),
+      },
+    };
+    const ownerEvents: Array<{ channel: string; data: Record<string, unknown> }> = [];
+    cyclicDeps.publish = async (event) => {
+      ownerEvents.push(event);
+      await deps.publish(event);
+    };
+    const goal = await createTask(db, {
+      title: 'Verify a cyclic dependency plan is refused',
+      creator: 'owner',
+    });
+    await transitionTask(db, goal.id, 'ready', { actorType: 'owner', actorId: 'session' });
+
+    await orchestrateTask(cyclicDeps, goal.id);
+
+    const blocked = await getTask(db, goal.id);
+    expect(blocked?.status).toBe('blocked');
+    expect(blocked?.blockedReason).toBe(cycleReason);
+    expect(await listSubtasks(db, goal.id)).toHaveLength(0);
+    const refusalAudit = (await listAudit(db, {
+      targetType: 'task',
+      action: 'orchestrator.loop_refused',
+      limit: 10,
+    })).find((event) => event.targetId === goal.id);
+    expect(refusalAudit?.payload).toMatchObject({ reason: cycleReason });
+    expect(ownerEvents).toContainEqual({
+      channel: 'task',
+      data: { taskId: goal.id, status: 'blocked', reason: cycleReason },
+    });
   });
 });
