@@ -52,6 +52,8 @@ export function TaskBoard() {
 
   useEffect(() => {
     void refresh();
+    const taskId = new URLSearchParams(window.location.search).get('task');
+    if (taskId) setSelectedId(taskId);
     const source = new EventSource('/api/v1/events');
     const onTask = () => {
       // Debounce bursts of events into one refetch.

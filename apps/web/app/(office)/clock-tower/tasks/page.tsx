@@ -1,3 +1,5 @@
+import Link from 'next/link';
+
 import { TaskBoard } from '../../../../components/tasks/task-board';
 
 export const metadata = { title: 'Task Board — FLUX-88' };
@@ -12,6 +14,9 @@ export default function TaskBoardPage() {
         Delegate a goal and DOC decomposes it into specialist subtasks. Every status change is
         audited; blocked tasks surface their reason and wait for you.
       </p>
+      <Link href="/clock-tower/tasks/health" className="mb-4 inline-block border border-cyan-neon px-3 py-2 text-sm text-cyan-neon hover:bg-navy-800">
+        Queue Health
+      </Link>
       <TaskBoard />
     </section>
   );

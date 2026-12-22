@@ -15,6 +15,7 @@ import {
   createTask,
   getTask,
   getTaskDeep,
+  listOperatorTaskHealth,
   listTasks,
   taskTimeline,
   transitionTask,
@@ -70,6 +71,11 @@ export function tasksRoutes(db: Db, enqueue: TaskEnqueuer) {
         ? (statusParam as TaskStatus)
         : undefined;
     return c.json({ items: await listTasks(db, status ? { status } : {}) });
+  });
+
+  app.get('/health', async (c) => {
+    const items = (await listOperatorTaskHealth(db)).map(({ task, lastRun }) => ({ ...task, lastRun }));
+    return c.json({ items });
   });
 
   app.post('/', async (c) => {

@@ -70,6 +70,18 @@ export interface TaskSummary {
   updatedAt: string;
 }
 
+export interface OperatorTaskHealth extends TaskSummary {
+  lastRun: {
+    id: string;
+    taskId: string;
+    agentId: string;
+    status: 'queued' | 'running' | 'succeeded' | 'failed' | 'halted_budget';
+    error: string | null;
+    createdAt: string;
+    durationMs: number;
+  } | null;
+}
+
 export interface HandoffEntry {
   id: string;
   taskId: string;
