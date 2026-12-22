@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, or, sql } from 'drizzle-orm';
 
 import type { AgentId, TaskStatus } from '@flux88/core';
 import {
@@ -26,6 +26,36 @@ export async function listTasks(db: Db, opts: { status?: TaskStatus; limit?: num
     .where(opts.status ? eq(tasks.status, opts.status) : undefined)
     .orderBy(desc(tasks.createdAt))
     .limit(opts.limit ?? 200);
+}
+
+/** Tasks needing operator attention, paired with their latest run when present. */
+export async function listOperatorTaskHealth(db: Db, limit = 200) {
+  const rows = await db
+    .select()
+    .from(tasks)
+    .where(or(eq(tasks.status, 'running'), eq(tasks.status, 'failed'), gt(tasks.retryCount, 0)))
+    .orderBy(desc(tasks.updatedAt))
+    .limit(limit);
+  if (rows.length === 0) return [];
+
+  const runRows = await db
+    .select({
+      id: agentRuns.id,
+      taskId: agentRuns.taskId,
+      agentId: agentRuns.agentId,
+      status: agentRuns.status,
+      error: agentRuns.error,
+      createdAt: agentRuns.createdAt,
+      durationMs: agentRuns.durationMs,
+    })
+    .from(agentRuns)
+    .where(inArray(agentRuns.taskId, rows.map((task) => task.id)))
+    .orderBy(desc(agentRuns.createdAt));
+  const latestRunByTask = new Map<string, (typeof runRows)[number]>();
+  for (const run of runRows) {
+    if (!latestRunByTask.has(run.taskId)) latestRunByTask.set(run.taskId, run);
+  }
+  return rows.map((task) => ({ task, lastRun: latestRunByTask.get(task.id) ?? null }));
 }
 
 export async function getTask(db: Db, id: string): Promise<TaskRow | null> {
