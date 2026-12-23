@@ -66,6 +66,42 @@ describe('US3 — shared Memory Vault (scenario 3)', () => {
     expect(semanticHits.some((h) => h.id === written.entry.id)).toBe(true);
   });
 
+  it('ranks a deterministic exact-match fixture above a partial-match fixture', async () => {
+    await truncateMutableTables(db);
+    const exact = await writeMemory(db, embedder, { kind: 'owner' }, {
+      category: 'shared',
+      title: 'Quasarops terminal monitor',
+      body: 'Quasarops terminal monitor runbook and examples.',
+    });
+    const partial = await writeMemory(db, embedder, { kind: 'owner' }, {
+      category: 'shared',
+      title: 'Quasarops notes',
+      body: 'Operations and maintenance handbook.',
+    });
+    const unrelated = await writeMemory(db, embedder, { kind: 'owner' }, {
+      category: 'shared',
+      title: 'Database replication checklist',
+      body: 'PostgreSQL backup procedures.',
+    });
+    expect([exact, partial, unrelated].every((result) => result.ok)).toBe(true);
+    if (!exact.ok || !partial.ok || !unrelated.ok) return;
+
+    const opts = { categories: ['shared' as const], actor: { kind: 'owner' as const }, limit: 10 };
+    const keywordHits = await searchKeyword(db, 'quasarops OR terminal', opts);
+    expect(keywordHits.map((hit) => hit.id)).toEqual([exact.entry.id, partial.entry.id]);
+    expect(keywordHits[0]!.score).toBeGreaterThan(keywordHits[1]!.score);
+
+    const semanticHits = await searchSemantic(db, embedder, 'quasarops terminal monitor', opts);
+    expect(semanticHits[0]?.id).toBe(exact.entry.id);
+    expect(semanticHits.findIndex((hit) => hit.id === exact.entry.id)).toBeLessThan(
+      semanticHits.findIndex((hit) => hit.id === partial.entry.id),
+    );
+    expect(semanticHits.find((hit) => hit.id === exact.entry.id)!.score).toBeGreaterThan(
+      semanticHits.find((hit) => hit.id === partial.entry.id)!.score,
+    );
+    expect(semanticHits.at(-1)?.id).toBe(unrelated.entry.id);
+  });
+
   it('refuses and audits a forbidden-category write', async () => {
     // eleven's grants are shared:proposed + project — 'ops' is forbidden.
     const refused = await writeMemory(db, embedder, eleven, {
