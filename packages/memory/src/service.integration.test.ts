@@ -157,7 +157,7 @@ describe('US3 — shared Memory Vault (scenario 3)', () => {
     expect(second.entry.id).toBe(first.entry.id);
   });
 
-  it('surfaces conflicting claims on both entries', async () => {
+  it('surfaces conflicting verified and proposed claims on both entries', async () => {
     const a = await writeMemory(db, embedder, eleven, {
       category: 'shared',
       title: 'Default API port',
@@ -167,13 +167,26 @@ describe('US3 — shared Memory Vault (scenario 3)', () => {
       category: 'shared',
       title: 'Default API port',
       body: 'The API listens on port 8080.',
+      verificationStatus: 'verified',
     });
     expect(a.ok && b.ok).toBe(true);
     if (!a.ok || !b.ok) return;
+    expect(a.entry.verificationStatus).toBe('proposed');
+    expect(b.entry.verificationStatus).toBe('verified');
+    expect(b.entry.conflictsWith as string[]).toContain(a.entry.id);
+
     const detailA = await getMemory(db, a.entry.id);
     const detailB = await getMemory(db, b.entry.id);
-    expect(detailB?.conflicts.some((c) => c?.id === a.entry.id)).toBe(true);
     expect(detailA?.entry.conflictsWith as string[]).toContain(b.entry.id);
+    expect(detailB?.conflicts).toContainEqual(expect.objectContaining({ id: a.entry.id, verificationStatus: 'proposed' }));
+    expect(detailA?.conflicts).toContainEqual(expect.objectContaining({ id: b.entry.id, verificationStatus: 'verified' }));
+
+    const hits = await searchKeyword(db, 'Default API port', {
+      categories: readableCategories({ kind: 'owner' }),
+      actor: { kind: 'owner' },
+    });
+    expect(hits.find((hit) => hit.id === a.entry.id)?.verificationStatus).toBe('proposed');
+    expect(hits.find((hit) => hit.id === b.entry.id)?.verificationStatus).toBe('verified');
   });
 
   it('corrections create versions; revocation hides from search but keeps history', async () => {
