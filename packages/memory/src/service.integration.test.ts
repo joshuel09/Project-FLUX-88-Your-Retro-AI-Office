@@ -219,6 +219,42 @@ describe('US3 — shared Memory Vault (scenario 3)', () => {
     expect(detail?.entry.revokedAt).not.toBeNull();
   });
 
+  it('keeps an old entry searchable until explicit review and preserves its earlier body', async () => {
+    const written = await writeMemory(db, embedder, { kind: 'owner' }, {
+      category: 'shared',
+      title: 'Stale review retention fixture',
+      body: 'The legacy API uses port 3001.',
+      verificationStatus: 'verified',
+    });
+    if (!written.ok) throw new Error('memory write failed');
+    const oldCreatedAt = new Date('2020-01-01T00:00:00.000Z');
+    await db.update(schema.memoryEntries).set({ createdAt: oldCreatedAt }).where(eq(schema.memoryEntries.id, written.entry.id));
+
+    const beforeReview = await searchKeyword(db, 'Stale review retention', {
+      categories: readableCategories({ kind: 'owner' }),
+      actor: { kind: 'owner' },
+    });
+    expect(beforeReview.find((hit) => hit.id === written.entry.id)?.createdAt).toEqual(oldCreatedAt);
+
+    const reviewed = await correctMemory(db, embedder, { kind: 'owner' }, written.entry.id, {
+      body: 'The legacy API uses port 3001; the current API uses port 3001 as well.',
+      changeNote: 'owner reviewed the old entry',
+    });
+    expect(reviewed.ok).toBe(true);
+
+    const detail = await getMemory(db, written.entry.id);
+    expect(detail?.entry).toMatchObject({ verificationStatus: 'verified', revokedAt: null, createdAt: oldCreatedAt });
+    expect(detail?.versions.map(({ version, body }) => ({ version, body }))).toEqual([
+      { version: 1, body: 'The legacy API uses port 3001.' },
+      { version: 2, body: 'The legacy API uses port 3001; the current API uses port 3001 as well.' },
+    ]);
+    const afterReview = await searchKeyword(db, 'Stale review retention', {
+      categories: readableCategories({ kind: 'owner' }),
+      actor: { kind: 'owner' },
+    });
+    expect(afterReview.find((hit) => hit.id === written.entry.id)?.body).toContain('current API');
+  });
+
   it('permanently deletes entry and versions but keeps a content-free audit tombstone', async () => {
     const written = await writeMemory(db, embedder, { kind: 'owner' }, {
       category: 'shared', title: 'Delete retention regression', body: 'Original confidential memory body.',
