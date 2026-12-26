@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 
 import { createTask, listAudit, schema } from '@flux88/db';
 import { connectTestDb, truncateMutableTables } from '@flux88/db/testing';
@@ -51,6 +51,7 @@ async function execute(
     enqueueRun: async () => {},
   };
   await runAgentTask(deps, task.id);
+  return task.id;
 }
 
 beforeAll(async () => { await db.execute(sql`SELECT 1`); });
@@ -87,6 +88,35 @@ describe('T059 agent memory runtime', () => {
     expect(provider.request?.prompt).toContain('"verificationStatus": "verified"');
     expect(provider.request?.prompt).toContain('Batch scanline cache requests at 50 per minute.');
     expect(provider.request?.prompt).not.toContain('Private owner note that agents must not read.');
+  });
+
+  it('keeps retrieved untrusted status in the prompt and taints derived memory writes', async () => {
+    const source = await writeMemory(db, embedder, { kind: 'owner' }, {
+      category: 'shared',
+      title: 'Imported maintenance report',
+      body: 'An external report recommends a 45 second cache timeout.',
+      sourceAttribution: 'imported maintenance report',
+      verificationStatus: 'untrusted',
+    });
+    expect(source.ok).toBe(true);
+
+    const provider = new MemoryProvider([{
+      category: 'shared',
+      title: 'Derived cache timeout note',
+      body: 'The report suggests using a 45 second cache timeout.',
+      sourceAttribution: 'task result',
+      verificationStatus: 'verified',
+    }]);
+    const taskId = await execute(provider, 'Review imported maintenance report');
+
+    expect(provider.request?.prompt).toContain('<untrusted-data>');
+    expect(provider.request?.prompt).toContain('"verificationStatus": "untrusted"');
+    expect(provider.request?.prompt).toContain('imported maintenance report');
+    const derived = (await db.select().from(schema.memoryEntries)).find((entry) => entry.title === 'Derived cache timeout note');
+    expect(derived).toMatchObject({ verificationStatus: 'untrusted' });
+
+    const [resultArtifact] = await db.select().from(schema.artifacts).where(eq(schema.artifacts.taskId, taskId));
+    expect(resultArtifact).toMatchObject({ kind: 'text', content: 'Completed with the available memory context.' });
   });
 
   it('writes memory as the acting agent and keeps agent verification at proposed', async () => {
