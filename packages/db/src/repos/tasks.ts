@@ -7,11 +7,12 @@ import {
   type TransitionRejection,
 } from '@flux88/core/task-machine';
 import type { Db } from '../client.js';
-import type { ArtifactMemoryProvenance } from '../schema/index.js';
+import type { ArtifactFeedbackProvenance, ArtifactMemoryProvenance } from '../schema/index.js';
 import {
   agentRuns,
   artifacts,
   auditEvents,
+  externalFeedback,
   handoffs,
   taskDependencies,
   tasks,
@@ -410,10 +411,30 @@ export async function getTaskDeep(db: Db, id: string) {
     db.select().from(artifacts).where(inArray(artifacts.taskId, ids)).orderBy(asc(artifacts.createdAt)),
     db.select().from(agentRuns).where(inArray(agentRuns.taskId, ids)).orderBy(asc(agentRuns.createdAt)),
   ]);
+  const feedbackIds = artifactRows.flatMap((artifact) => artifact.sourceFeedbackId ? [artifact.sourceFeedbackId] : []);
+  const feedbackRows = feedbackIds.length > 0
+    ? await db.select({
+      id: externalFeedback.id,
+      authorLogin: externalFeedback.authorLogin,
+      sourceUrl: externalFeedback.sourceUrl,
+    }).from(externalFeedback).where(inArray(externalFeedback.id, feedbackIds))
+    : [];
+  const feedbackById = new Map(feedbackRows.map((feedback) => [feedback.id, feedback]));
+  const artifactsWithFeedbackProvenance = artifactRows.map((artifact) => {
+    if (!artifact.sourceFeedbackId) return { ...artifact, feedbackProvenance: null };
+    const feedback = feedbackById.get(artifact.sourceFeedbackId);
+    const feedbackProvenance: ArtifactFeedbackProvenance = {
+      id: artifact.sourceFeedbackId,
+      authorLogin: feedback?.authorLogin ?? null,
+      sourceUrl: feedback?.sourceUrl ?? artifact.sourceUrl,
+      trustStatus: 'untrusted',
+    };
+    return { ...artifact, feedbackProvenance };
+  });
   const totals = {
     tokensUsed: task.tokensUsed + subtasks.reduce((n, t) => n + t.tokensUsed, 0),
     costCents: task.costCents + subtasks.reduce((n, t) => n + t.costCents, 0),
     execMs: task.execMs + subtasks.reduce((n, t) => n + t.execMs, 0),
   };
-  return { task, subtasks, dependencies: deps, handoffs: handoffRows, artifacts: artifactRows, runs: runRows, totals };
+  return { task, subtasks, dependencies: deps, handoffs: handoffRows, artifacts: artifactsWithFeedbackProvenance, runs: runRows, totals };
 }

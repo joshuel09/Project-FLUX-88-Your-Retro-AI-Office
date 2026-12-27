@@ -13,6 +13,18 @@ import { SimulatedBadge } from '../simulated-badge';
 import { EmptyState } from '../empty-states/empty-state';
 import { Timeline } from '../timeline/timeline';
 
+function safeGitHubSourceUrl(sourceUrl: string | null): string | null {
+  if (!sourceUrl) return null;
+  try {
+    const url = new URL(sourceUrl);
+    return url.origin === 'https://github.com' && !url.username && !url.password && !url.search
+      ? url.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function TaskDrawer({
   taskId,
   onClose,
@@ -264,30 +276,52 @@ export function TaskDrawer({
                 Artifacts
               </h3>
               <ul className="mt-2 flex flex-col gap-2 text-sm text-cyan-soft">
-                {deep.artifacts.map((artifact) => (
-                  <li key={artifact.id} className="border border-navy-700 p-2">
-                    <p className="flex items-center gap-2 text-xs uppercase tracking-wider text-cyan-soft/70">
-                      {artifact.title}
-                      {artifact.agentId && <span>· {artifact.agentId}</span>}
-                      <SimulatedBadge simulated={artifact.simulated} />
-                    </p>
-                    {artifact.memoryProvenance && (
-                      <section aria-label="Untrusted memory provenance" className="mt-2 border border-amber-deep p-2 text-xs text-amber-warm">
-                        <p className="font-semibold uppercase tracking-wider">Untrusted memory used</p>
-                        <ul className="mt-1 flex flex-col gap-1">
-                          {artifact.memoryProvenance.sources.map((source) => (
-                            <li key={source.id}>
-                              <span>{source.title}</span>
-                              <span> · {source.sourceAttribution}</span>
-                              <span className="sr-only"> · trust status: {source.verificationStatus}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </section>
-                    )}
-                    <p className="mt-1 whitespace-pre-wrap font-mono text-xs">{artifact.content}</p>
-                  </li>
-                ))}
+                {deep.artifacts.map((artifact) => {
+                  const sourceUrl = artifact.feedbackProvenance
+                    ? safeGitHubSourceUrl(artifact.feedbackProvenance.sourceUrl)
+                    : null;
+                  return (
+                    <li key={artifact.id} className="border border-navy-700 p-2">
+                      <p className="flex items-center gap-2 text-xs uppercase tracking-wider text-cyan-soft/70">
+                        {artifact.title}
+                        {artifact.agentId && <span>· {artifact.agentId}</span>}
+                        <SimulatedBadge simulated={artifact.simulated} />
+                      </p>
+                      {artifact.memoryProvenance && (
+                        <section aria-label="Untrusted memory provenance" className="mt-2 border border-amber-deep p-2 text-xs text-amber-warm">
+                          <p className="font-semibold uppercase tracking-wider">Untrusted memory used</p>
+                          <ul className="mt-1 flex flex-col gap-1">
+                            {artifact.memoryProvenance.sources.map((source) => (
+                              <li key={source.id}>
+                                <span>{source.title}</span>
+                                <span> · {source.sourceAttribution}</span>
+                                <span className="sr-only"> · trust status: {source.verificationStatus}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </section>
+                      )}
+                      {artifact.feedbackProvenance && (
+                        <section aria-label="GitHub feedback provenance" className="mt-2 border border-amber-deep p-2 text-xs text-amber-warm">
+                          <p className="font-semibold uppercase tracking-wider">Untrusted GitHub feedback</p>
+                          <p className="mt-1">Author: {artifact.feedbackProvenance.authorLogin ?? 'Unknown author'}</p>
+                          {sourceUrl && (
+                            <a
+                              className="mt-1 inline-block text-cyan-neon underline"
+                              href={sourceUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Open GitHub source
+                            </a>
+                          )}
+                          <span className="sr-only"> · trust status: {artifact.feedbackProvenance.trustStatus}</span>
+                        </section>
+                      )}
+                      <p className="mt-1 whitespace-pre-wrap font-mono text-xs">{artifact.content}</p>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}
