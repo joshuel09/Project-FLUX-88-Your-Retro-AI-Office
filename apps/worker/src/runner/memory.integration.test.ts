@@ -79,7 +79,7 @@ describe('T059 agent memory runtime', () => {
     expect(shared.ok && privateEntry.ok).toBe(true);
 
     const provider = new MemoryProvider();
-    await execute(provider);
+    const taskId = await execute(provider);
 
     expect(provider.request?.prompt).toContain('<untrusted-data>');
     expect(provider.request?.prompt).toContain('source=tool_output');
@@ -88,6 +88,8 @@ describe('T059 agent memory runtime', () => {
     expect(provider.request?.prompt).toContain('"verificationStatus": "verified"');
     expect(provider.request?.prompt).toContain('Batch scanline cache requests at 50 per minute.');
     expect(provider.request?.prompt).not.toContain('Private owner note that agents must not read.');
+    const [resultArtifact] = await db.select().from(schema.artifacts).where(eq(schema.artifacts.taskId, taskId));
+    expect(resultArtifact?.memoryProvenance).toBeNull();
   });
 
   it('keeps retrieved untrusted status in the prompt and taints derived memory writes', async () => {
@@ -98,7 +100,7 @@ describe('T059 agent memory runtime', () => {
       sourceAttribution: 'imported maintenance report',
       verificationStatus: 'untrusted',
     });
-    expect(source.ok).toBe(true);
+    if (!source.ok) throw new Error('expected untrusted source memory to be created');
 
     const provider = new MemoryProvider([{
       category: 'shared',
@@ -116,7 +118,19 @@ describe('T059 agent memory runtime', () => {
     expect(derived).toMatchObject({ verificationStatus: 'untrusted' });
 
     const [resultArtifact] = await db.select().from(schema.artifacts).where(eq(schema.artifacts.taskId, taskId));
-    expect(resultArtifact).toMatchObject({ kind: 'text', content: 'Completed with the available memory context.' });
+    expect(resultArtifact).toMatchObject({
+      kind: 'text',
+      content: 'Completed with the available memory context.',
+      memoryProvenance: {
+        trustStatus: 'untrusted',
+        sources: [{
+          id: source.entry.id,
+          title: 'Imported maintenance report',
+          sourceAttribution: 'imported maintenance report',
+          verificationStatus: 'untrusted',
+        }],
+      },
+    });
   });
 
   it('writes memory as the acting agent and keeps agent verification at proposed', async () => {

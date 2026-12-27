@@ -19,6 +19,16 @@ import { isNotNull, isNull, sql } from 'drizzle-orm';
 
 import { AGENT_IDS, CRITICAL_ACTION_CATEGORIES, DEPARTMENTS, OFFICE_AREAS, TASK_STATUSES } from '@flux88/core';
 
+export interface ArtifactMemoryProvenance {
+  trustStatus: 'untrusted';
+  sources: Array<{
+    id: string;
+    title: string;
+    sourceAttribution: string;
+    verificationStatus: 'untrusted';
+  }>;
+}
+
 export const taskStatusEnum = pgEnum('task_status', TASK_STATUSES);
 export const agentIdEnum = pgEnum('agent_id', AGENT_IDS);
 export const departmentEnum = pgEnum('department', DEPARTMENTS);
@@ -160,6 +170,7 @@ export const artifacts = pgTable('artifacts', {
   sourceFeedbackId: uuid('source_feedback_id').references(() => externalFeedback.id, { onDelete: 'restrict' }),
   sourceUrl: text('source_url'),
   sourceProvenance: text('source_provenance'),
+  memoryProvenance: jsonb('memory_provenance').$type<ArtifactMemoryProvenance>(),
   idempotencyKey: text('idempotency_key'),
   agentId: agentIdEnum('agent_id'),
   kind: text('kind').notNull(),
@@ -176,6 +187,16 @@ export const artifacts = pgTable('artifacts', {
   ) OR (
     ${t.kind} NOT IN ('github_feedback_response_draft', 'github_feedback_follow_up_task_draft', 'github_feedback_patch_draft')
     AND ${t.sourceFeedbackId} IS NULL AND ${t.sourceUrl} IS NULL AND ${t.sourceProvenance} IS NULL
+  )`),
+  check('artifacts_memory_provenance_check', sql`${t.memoryProvenance} IS NULL OR (
+    ${t.kind} = 'text'
+    AND jsonb_typeof(${t.memoryProvenance}) = 'object'
+    AND ${t.memoryProvenance}->>'trustStatus' = 'untrusted'
+    AND CASE
+      WHEN jsonb_typeof(${t.memoryProvenance}->'sources') = 'array'
+      THEN jsonb_array_length(${t.memoryProvenance}->'sources') BETWEEN 1 AND 5
+      ELSE false
+    END
   )`),
 ]);
 
