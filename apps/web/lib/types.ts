@@ -120,6 +120,12 @@ export interface ArtifactEntry {
       verificationStatus: 'untrusted';
     }>;
   } | null;
+  feedbackProvenance: {
+    id: string;
+    authorLogin: string | null;
+    sourceUrl: string | null;
+    trustStatus: 'untrusted';
+  } | null;
   simulated: boolean;
   createdAt: string;
 }

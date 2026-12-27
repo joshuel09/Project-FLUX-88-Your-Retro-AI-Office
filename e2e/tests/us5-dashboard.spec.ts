@@ -166,3 +166,58 @@ test('task detail shows bounded untrusted memory provenance on result artifacts'
   await expect(drawer.getByText('Untrusted memory used', { exact: true })).toHaveCount(1);
   await expectNoA11yViolations(page);
 });
+
+test('task detail shows the author, safe source link, and trust status for GitHub feedback drafts', async ({ page }) => {
+  const taskId = '40000000-0000-4000-8000-000000000001';
+  const sourceUrl = 'https://github.com/acme/office/pull/42#discussion_r12';
+  const task = {
+    id: taskId, title: 'Review external feedback', description: '', status: 'review', priority: 3,
+    simulated: false, assigneeAgentId: 'data', parentTaskId: null,
+  };
+  const deep = {
+    task,
+    subtasks: [],
+    dependencies: [],
+    handoffs: [],
+    artifacts: [
+      {
+        id: '50000000-0000-4000-8000-000000000001', taskId, agentId: 'data',
+        kind: 'github_feedback_response_draft', title: 'Response draft',
+        content: 'We will investigate this finding.', simulated: false, createdAt: new Date().toISOString(),
+        memoryProvenance: null,
+        feedbackProvenance: {
+          id: '60000000-0000-4000-8000-000000000001', authorLogin: 'external-reviewer',
+          sourceUrl, trustStatus: 'untrusted',
+        },
+      },
+      {
+        id: '50000000-0000-4000-8000-000000000002', taskId, agentId: 'data',
+        kind: 'github_feedback_response_draft', title: 'Legacy source draft',
+        content: 'This source is not a valid GitHub URL.', simulated: false, createdAt: new Date().toISOString(),
+        memoryProvenance: null,
+        feedbackProvenance: {
+          id: '60000000-0000-4000-8000-000000000002', authorLogin: null,
+          sourceUrl: 'javascript:alert(1)', trustStatus: 'untrusted',
+        },
+      },
+    ],
+    runs: [], totals: { tokensUsed: 0, costCents: 0, execMs: 0 },
+  };
+  await page.route('**/api/v1/tasks', (route) => route.fulfill({ json: { items: [task] } }));
+  await page.route(`**/api/v1/tasks/${taskId}`, (route) => route.fulfill({ json: deep }));
+  await page.route(`**/api/v1/tasks/${taskId}/timeline`, (route) => route.fulfill({ json: { items: [] } }));
+
+  await page.goto('/clock-tower/tasks');
+  await page.getByTestId('task-card').click();
+
+  const drawer = page.getByRole('dialog', { name: 'Task detail' });
+  const provenance = drawer.getByRole('region', { name: 'GitHub feedback provenance' }).first();
+  const fallbackProvenance = drawer.getByRole('region', { name: 'GitHub feedback provenance' }).nth(1);
+  await expect(provenance).toContainText('Untrusted GitHub feedback');
+  await expect(provenance).toContainText('external-reviewer');
+  await expect(provenance.getByRole('link', { name: 'Open GitHub source' })).toHaveAttribute('href', sourceUrl);
+  await expect(provenance.getByRole('link', { name: 'Open GitHub source' })).toHaveAttribute('rel', 'noreferrer');
+  await expect(fallbackProvenance).toContainText('Unknown author');
+  await expect(fallbackProvenance.getByRole('link')).toHaveCount(0);
+  await expectNoA11yViolations(page);
+});

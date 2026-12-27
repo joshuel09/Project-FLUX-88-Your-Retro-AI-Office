@@ -106,4 +106,32 @@ describe('T007 GitHub feedback triage API', () => {
     const [saved] = await connection.db.select().from(schema.externalFeedback).where(eq(schema.externalFeedback.id, issueFeedback!.id));
     expect(saved).toMatchObject({ state: 'pending', taskId: null, externalLinkId: null });
   });
+
+  it('includes bounded feedback author, source URL, and trust status in task artifact detail', async () => {
+    const { task, feedback } = await fixtures();
+    await connection.db.update(schema.externalFeedback).set({ taskId: task.id, state: 'linked' })
+      .where(eq(schema.externalFeedback.id, feedback.id));
+    await connection.db.insert(schema.artifacts).values({
+      taskId: task.id,
+      kind: 'github_feedback_response_draft',
+      title: 'Response draft',
+      content: 'We will investigate this finding.',
+      sourceFeedbackId: feedback.id,
+      sourceUrl: feedback.sourceUrl,
+      sourceProvenance: 'untrusted',
+    });
+
+    const response = await app.request(`/api/v1/tasks/${task.id}`, { headers: { Cookie: cookie } });
+    expect(response.status).toBe(200);
+    const body = await response.json() as { artifacts: Array<Record<string, unknown>> };
+    expect(body.artifacts).toEqual([expect.objectContaining({
+      kind: 'github_feedback_response_draft',
+      feedbackProvenance: {
+        id: feedback.id,
+        authorLogin: 'external-reviewer',
+        sourceUrl: feedback.sourceUrl,
+        trustStatus: 'untrusted',
+      },
+    })]);
+  });
 });

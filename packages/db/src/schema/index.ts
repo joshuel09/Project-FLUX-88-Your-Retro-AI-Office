@@ -29,6 +29,13 @@ export interface ArtifactMemoryProvenance {
   }>;
 }
 
+export interface ArtifactFeedbackProvenance {
+  id: string;
+  authorLogin: string | null;
+  sourceUrl: string | null;
+  trustStatus: 'untrusted';
+}
+
 export const taskStatusEnum = pgEnum('task_status', TASK_STATUSES);
 export const agentIdEnum = pgEnum('agent_id', AGENT_IDS);
 export const departmentEnum = pgEnum('department', DEPARTMENTS);

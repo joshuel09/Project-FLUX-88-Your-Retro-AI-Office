@@ -39,7 +39,7 @@ are limited to the credential's own identity and assigned tasks.
 | Method | Path | Purpose |
 |---|---|---|
 | GET/POST | /tasks | List (filter by status/agent/area) / create |
-| GET | /tasks/:id | Task with subtasks, dependencies, handoffs, artifacts, runs, costs |
+| GET | /tasks/:id | Task with subtasks, dependencies, handoffs, artifacts, runs and costs; feedback-linked artifacts include source author, GitHub URL and untrusted status |
 | PATCH | /tasks/:id | Owner edits (priority, deadline, reassign) |
 | POST | /tasks/:id/transition | Guarded status transition |
 | POST | /tasks/:id/pause · /resume · /cancel | Workflow control (FR-014) |
