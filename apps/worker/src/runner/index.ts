@@ -313,6 +313,7 @@ export async function runAgentTask(deps: WorkerDeps, taskId: string): Promise<vo
       title: `Result: ${task.title}`.slice(0, 200),
       content: result.content,
       simulated: task.simulated,
+      memoryProvenance: promptContext.memoryProvenance,
     });
     await finishRun(deps.db, run.id, {
       status: 'succeeded',

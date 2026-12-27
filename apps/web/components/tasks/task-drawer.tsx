@@ -271,6 +271,20 @@ export function TaskDrawer({
                       {artifact.agentId && <span>· {artifact.agentId}</span>}
                       <SimulatedBadge simulated={artifact.simulated} />
                     </p>
+                    {artifact.memoryProvenance && (
+                      <section aria-label="Untrusted memory provenance" className="mt-2 border border-amber-deep p-2 text-xs text-amber-warm">
+                        <p className="font-semibold uppercase tracking-wider">Untrusted memory used</p>
+                        <ul className="mt-1 flex flex-col gap-1">
+                          {artifact.memoryProvenance.sources.map((source) => (
+                            <li key={source.id}>
+                              <span>{source.title}</span>
+                              <span> · {source.sourceAttribution}</span>
+                              <span className="sr-only"> · trust status: {source.verificationStatus}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
+                    )}
                     <p className="mt-1 whitespace-pre-wrap font-mono text-xs">{artifact.content}</p>
                   </li>
                 ))}

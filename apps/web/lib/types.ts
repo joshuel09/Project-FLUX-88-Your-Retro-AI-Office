@@ -111,6 +111,15 @@ export interface ArtifactEntry {
   kind: string;
   title: string;
   content: string;
+  memoryProvenance: {
+    trustStatus: 'untrusted';
+    sources: Array<{
+      id: string;
+      title: string;
+      sourceAttribution: string;
+      verificationStatus: 'untrusted';
+    }>;
+  } | null;
   simulated: boolean;
   createdAt: string;
 }

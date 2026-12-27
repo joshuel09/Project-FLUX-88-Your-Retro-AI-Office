@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { PolicyConfig } from '@flux88/agents';
 import type { AgentId } from '@flux88/core';
 import { writeAudit, type Db } from '@flux88/db';
+import type { ArtifactMemoryProvenance } from '@flux88/db/schema';
 import {
   MEMORY_CATEGORIES,
   MockEmbedder,
@@ -31,8 +32,10 @@ export async function assembleAgentPrompt(
   agentId: AgentId,
   policy: PolicyConfig,
   taskText: string,
-): Promise<{ prompt: string; hasUntrustedMemory: boolean }> {
-  if (!policy.allowedTools.includes('memory.search')) return { prompt: taskText, hasUntrustedMemory: false };
+): Promise<{ prompt: string; hasUntrustedMemory: boolean; memoryProvenance: ArtifactMemoryProvenance | null }> {
+  if (!policy.allowedTools.includes('memory.search')) {
+    return { prompt: taskText, hasUntrustedMemory: false, memoryProvenance: null };
+  }
   const hits = await searchSemantic(db, embedder, taskText, {
     categories: readableCategories({ kind: 'agent', policy }),
     actor: { kind: 'agent', agentId },
@@ -50,9 +53,21 @@ export async function assembleAgentPrompt(
     title: hit.title,
     content: hit.body,
   }, null, 2)));
+  const untrustedSources = hits
+    .filter((hit) => hit.verificationStatus === 'untrusted')
+    .map((hit) => ({
+      id: hit.id,
+      title: hit.title,
+      sourceAttribution: hit.sourceAttribution,
+      verificationStatus: 'untrusted' as const,
+    }));
+  const memoryProvenance: ArtifactMemoryProvenance | null = untrustedSources.length > 0
+    ? { trustStatus: 'untrusted', sources: untrustedSources }
+    : null;
   return {
     prompt: assemblePrompt(taskText, entries),
-    hasUntrustedMemory: hits.some((hit) => hit.verificationStatus === 'untrusted'),
+    hasUntrustedMemory: memoryProvenance !== null,
+    memoryProvenance,
   };
 }
 

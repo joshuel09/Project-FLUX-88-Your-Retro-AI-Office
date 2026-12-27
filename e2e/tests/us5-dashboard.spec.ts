@@ -117,3 +117,52 @@ test('activity page lets the owner link untrusted GitHub feedback to an existing
   await expect(page.getByText('Linked to Existing task')).toBeVisible();
   await expectNoA11yViolations(page);
 });
+
+test('task detail shows bounded untrusted memory provenance on result artifacts', async ({ page }) => {
+  const taskId = '10000000-0000-4000-8000-000000000001';
+  const task = {
+    id: taskId, title: 'Review imported maintenance report', description: 'Check the cache timeout claim.',
+    status: 'ready', priority: 3, simulated: false, assigneeAgentId: 'data', parentTaskId: null,
+  };
+  const deep = {
+    task,
+    subtasks: [],
+    dependencies: [],
+    handoffs: [],
+    artifacts: [
+      {
+        id: '20000000-0000-4000-8000-000000000001', taskId, agentId: 'data', kind: 'text',
+        title: 'Result: Review imported maintenance report', content: 'The evidence needs owner review.', simulated: false,
+        createdAt: new Date().toISOString(),
+        memoryProvenance: {
+          trustStatus: 'untrusted',
+          sources: [{
+            id: '30000000-0000-4000-8000-000000000001', title: 'Imported maintenance report',
+            sourceAttribution: 'external report', verificationStatus: 'untrusted',
+          }],
+        },
+      },
+      {
+        id: '20000000-0000-4000-8000-000000000002', taskId, agentId: 'data', kind: 'text',
+        title: 'Other result', content: 'No untrusted memory used.', simulated: false,
+        createdAt: new Date().toISOString(), memoryProvenance: null,
+      },
+    ],
+    runs: [],
+    totals: { tokensUsed: 0, costCents: 0, execMs: 0 },
+  };
+  await page.route('**/api/v1/tasks', (route) => route.fulfill({ json: { items: [task] } }));
+  await page.route(`**/api/v1/tasks/${taskId}`, (route) => route.fulfill({ json: deep }));
+  await page.route(`**/api/v1/tasks/${taskId}/timeline`, (route) => route.fulfill({ json: { items: [] } }));
+
+  await page.goto('/clock-tower/tasks');
+  await page.getByTestId('task-card').click();
+
+  const drawer = page.getByRole('dialog', { name: 'Task detail' });
+  const provenance = drawer.getByRole('region', { name: 'Untrusted memory provenance' });
+  await expect(provenance).toContainText('Untrusted memory used');
+  await expect(provenance).toContainText('Imported maintenance report');
+  await expect(provenance).toContainText('external report');
+  await expect(drawer.getByText('Untrusted memory used', { exact: true })).toHaveCount(1);
+  await expectNoA11yViolations(page);
+});

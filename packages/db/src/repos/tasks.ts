@@ -7,6 +7,7 @@ import {
   type TransitionRejection,
 } from '@flux88/core/task-machine';
 import type { Db } from '../client.js';
+import type { ArtifactMemoryProvenance } from '../schema/index.js';
 import {
   agentRuns,
   artifacts,
@@ -270,7 +271,15 @@ export async function failInterruptedRuns(db: Db) {
 
 export async function createArtifact(
   db: Db,
-  values: { taskId: string; agentId?: AgentId; kind: string; title: string; content: string; simulated?: boolean },
+  values: {
+    taskId: string;
+    agentId?: AgentId;
+    kind: string;
+    title: string;
+    content: string;
+    simulated?: boolean;
+    memoryProvenance?: ArtifactMemoryProvenance | null;
+  },
 ) {
   if (values.kind === 'text') {
     const idempotencyKey = `task-result:${values.taskId}`;

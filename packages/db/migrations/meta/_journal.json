@@ -85,6 +85,13 @@
       "when": 1797758956657,
       "tag": "0011_whole_nehzno",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798362022175,
+      "tag": "0012_groovy_juggernaut",
+      "breakpoints": true
     }
   ]
 }
