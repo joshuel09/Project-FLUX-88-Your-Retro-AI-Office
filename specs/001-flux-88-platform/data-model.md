@@ -63,6 +63,12 @@ One LLM-or-mock execution of an agent against a task.
 - `input_tokens`, `output_tokens`, `cost_cents`, `duration_ms` (FR-016)
 - `idempotency_key` (dedupe, FR-017), `error?`, `simulated`
 
+### artifacts
+- `id`, `task_id`, optional `agent_id`, `kind`, `title`, `content`, `simulated`, `created_at`
+- Optional GitHub feedback and memory provenance is stored with the artifact for task-detail display.
+- Application flows create artifacts and task detail reads them; there is no artifact update/delete endpoint or artifact-version table. Repeated task results and feedback drafts use their existing idempotency/deduplication keys.
+- The worker database role is limited to `SELECT` and `INSERT` on artifacts. Privileged database writes can still alter rows, but they are outside the application contract and do not create version history. Approval-bound GitHub writes revalidate exact artifact content before dispatch and halt when it changed.
+
 ### agent_service_credentials
 - `id`, `agent_id`, one-way `token_hash`, `created_at`, `expires_at`, `revoked_at?`, `last_used_at?`
 - Owner rotation revokes the prior active token. Plaintext token is returned only at issuance.
