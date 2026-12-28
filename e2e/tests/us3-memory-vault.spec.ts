@@ -51,3 +51,51 @@ test('owner writes knowledge, searches both modes, inspects and revokes', async 
   // Revoked entries disappear from search results.
   await expect(page.getByTestId('memory-hit').filter({ hasText: title })).toHaveCount(0);
 });
+
+test('owner compares conflicting claims and resolves them with a versioned correction', async ({ page }) => {
+  const title = `Conflict e2e ${Date.now()}`;
+  const conflictingClaim = 'The API listens on port 8080.';
+  const acceptedClaim = 'The owner confirmed the API listens on port 3001.';
+
+  for (const body of [conflictingClaim, acceptedClaim]) {
+    await page.getByRole('button', { name: /Add knowledge/ }).click();
+    await page.locator('#mem-title').fill(title);
+    await page.locator('#mem-body').fill(body);
+    await page.getByRole('button', { name: 'Save as verified' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Knowledge saved' })).toBeVisible();
+  }
+
+  await page.locator('#memory-query').fill(title);
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await page.getByTestId('memory-hit').filter({ hasText: conflictingClaim }).click();
+  const dialog = page.getByRole('dialog', { name: 'Memory entry detail' });
+  await expect(dialog.getByRole('heading', { name: 'Conflicting claims' })).toBeVisible();
+  await expect(dialog.getByText(acceptedClaim).first()).toBeVisible();
+
+  await page.route('**/api/v1/memory/*', async (route) => {
+    if (route.request().method() === 'PATCH') {
+      await route.fulfill({
+        status: 422,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'secret_rejected', message: 'Correction looks like a credential or secret and was rejected.' } }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+  await dialog.getByLabel('Correct this claim').fill(acceptedClaim);
+  await dialog.getByRole('button', { name: 'Save correction as new version' }).click();
+  await expect(page.getByText('Correction looks like a credential or secret and was rejected.', { exact: true })).toBeVisible();
+  await page.unroute('**/api/v1/memory/*');
+
+  const correctionResponse = page.waitForResponse((response) =>
+    response.request().method() === 'PATCH' && response.url().includes('/api/v1/memory/'),
+  );
+  await dialog.getByLabel('Change note (optional)').fill('Owner verified against the service configuration.');
+  await dialog.getByRole('button', { name: 'Save correction as new version' }).click();
+  expect((await correctionResponse).status()).toBe(200);
+  await expect(page.getByText('Correction saved as a new version. Conflicting claims are resolved.', { exact: true })).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'Conflicting claims' })).toHaveCount(0);
+  await expect(dialog.getByRole('heading', { name: 'Versions' }).locator('..').locator('ol li')).toHaveCount(2);
+  await expect(dialog.getByText(/v2 · owner — Owner verified against the service configuration\./)).toBeVisible();
+});

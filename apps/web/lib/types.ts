@@ -166,7 +166,7 @@ export interface MemoryHit {
 export interface MemoryEntryDetail {
   entry: MemoryHit & { revokedAt: string | null; scope: string };
   versions: Array<{ id: string; version: number; body: string; editedBy: string; changeNote: string; createdAt: string }>;
-  conflicts: Array<{ id: string; title: string; author: string; verificationStatus: VerificationStatus; revokedAt: string | null }>;
+  conflicts: Array<{ id: string; title: string; body: string; author: string; verificationStatus: VerificationStatus; revokedAt: string | null }>;
 }
 
 export const MEMORY_CATEGORIES = ['shared', 'project', 'private', 'dept', 'ops'] as const;
