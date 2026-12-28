@@ -189,6 +189,7 @@ export async function getMemory(db: Db, id: string) {
           .select({
             id: memoryEntries.id,
             title: memoryEntries.title,
+            body: memoryEntries.body,
             author: memoryEntries.author,
             verificationStatus: memoryEntries.verificationStatus,
             revokedAt: memoryEntries.revokedAt,

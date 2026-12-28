@@ -178,8 +178,16 @@ describe('US3 — shared Memory Vault (scenario 3)', () => {
     const detailA = await getMemory(db, a.entry.id);
     const detailB = await getMemory(db, b.entry.id);
     expect(detailA?.entry.conflictsWith as string[]).toContain(b.entry.id);
-    expect(detailB?.conflicts).toContainEqual(expect.objectContaining({ id: a.entry.id, verificationStatus: 'proposed' }));
-    expect(detailA?.conflicts).toContainEqual(expect.objectContaining({ id: b.entry.id, verificationStatus: 'verified' }));
+    expect(detailB?.conflicts).toContainEqual(expect.objectContaining({
+      id: a.entry.id,
+      body: 'The API listens on port 3001.',
+      verificationStatus: 'proposed',
+    }));
+    expect(detailA?.conflicts).toContainEqual(expect.objectContaining({
+      id: b.entry.id,
+      body: 'The API listens on port 8080.',
+      verificationStatus: 'verified',
+    }));
 
     const hits = await searchKeyword(db, 'Default API port', {
       categories: readableCategories({ kind: 'owner' }),

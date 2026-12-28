@@ -42,6 +42,9 @@ export function MemoryVault() {
   const [notice, setNotice] = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [draft, setDraft] = useState({ category: 'shared', title: '', body: '' });
+  const [correctionBody, setCorrectionBody] = useState('');
+  const [changeNote, setChangeNote] = useState('');
+  const [savingCorrection, setSavingCorrection] = useState(false);
 
   const search = useCallback(
     async (q: string, m: 'keyword' | 'semantic') => {
@@ -69,9 +72,47 @@ export function MemoryVault() {
 
   async function openDetail(id: string) {
     try {
-      setDetail(await api.get<MemoryEntryDetail>(`/api/v1/memory/${id}`));
+      const next = await api.get<MemoryEntryDetail>(`/api/v1/memory/${id}`);
+      setDetail(next);
+      setCorrectionBody(next.entry.body);
+      setChangeNote('');
     } catch {
       setNotice('Failed to load entry.');
+    }
+  }
+
+  async function correctEntry(e: FormEvent) {
+    e.preventDefault();
+    if (!detail || !correctionBody.trim()) return;
+
+    setSavingCorrection(true);
+    let correctionSaved = false;
+    try {
+      await api.patch(`/api/v1/memory/${detail.entry.id}`, {
+        body: correctionBody.trim(),
+        changeNote: changeNote.trim() || undefined,
+      });
+      correctionSaved = true;
+      const next = await api.get<MemoryEntryDetail>(`/api/v1/memory/${detail.entry.id}`);
+      setDetail(next);
+      setCorrectionBody(next.entry.body);
+      setChangeNote('');
+      if (query.trim()) await search(query, mode);
+      setNotice(
+        next.conflicts.length === 0
+          ? 'Correction saved as a new version. Conflicting claims are resolved.'
+          : 'Correction saved as a new version. Review the remaining conflicting claims.',
+      );
+    } catch (err) {
+      setNotice(
+        correctionSaved
+          ? 'Correction saved, but the updated entry could not be loaded.'
+          : err instanceof ApiRequestError
+            ? err.message
+            : 'Correction failed.',
+      );
+    } finally {
+      setSavingCorrection(false);
     }
   }
 
@@ -316,14 +357,48 @@ export function MemoryVault() {
               </h3>
               <ul className="mt-2 flex flex-col gap-1 text-sm text-cyan-soft">
                 {detail.conflicts.map((conflict) => (
-                  <li key={conflict.id} className="flex items-center gap-2">
-                    <VerificationBadge status={conflict.verificationStatus} />
-                    <span>
-                      {conflict.title} <span className="text-cyan-soft/60">(by {conflict.author})</span>
-                    </span>
+                  <li key={conflict.id} className="border-t border-magenta-neon/40 py-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <VerificationBadge status={conflict.verificationStatus} />
+                      <span>
+                        {conflict.title} <span className="text-cyan-soft/60">(by {conflict.author})</span>
+                      </span>
+                    </div>
+                    <p className="mt-1 whitespace-pre-wrap text-cyan-soft/80">{conflict.body}</p>
                   </li>
                 ))}
               </ul>
+              <form onSubmit={correctEntry} className="mt-3 flex flex-col gap-2 border-t border-magenta-neon/40 pt-3" aria-label="Correct conflicting memory">
+                <label htmlFor="memory-correction-body" className="text-xs uppercase tracking-wider text-amber-warm">
+                  Correct this claim
+                </label>
+                <textarea
+                  id="memory-correction-body"
+                  value={correctionBody}
+                  onChange={(event) => setCorrectionBody(event.target.value)}
+                  rows={4}
+                  maxLength={8000}
+                  required
+                  className="border border-navy-700 bg-navy-950 p-2 text-sm text-cyan-soft focus:border-cyan-neon focus:outline-none"
+                />
+                <label htmlFor="memory-correction-note" className="text-xs uppercase tracking-wider text-cyan-soft/70">
+                  Change note (optional)
+                </label>
+                <input
+                  id="memory-correction-note"
+                  value={changeNote}
+                  onChange={(event) => setChangeNote(event.target.value)}
+                  maxLength={300}
+                  className="border border-navy-700 bg-navy-950 p-2 text-sm text-cyan-soft focus:border-cyan-neon focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={savingCorrection || !correctionBody.trim()}
+                  className="w-fit border border-cyan-neon px-3 py-1 text-sm text-cyan-neon hover:bg-navy-800 disabled:opacity-50"
+                >
+                  {savingCorrection ? 'Saving correction…' : 'Save correction as new version'}
+                </button>
+              </form>
             </section>
           )}
 
