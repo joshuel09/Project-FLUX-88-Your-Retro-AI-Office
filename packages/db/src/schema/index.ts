@@ -169,6 +169,7 @@ export const agentRuns = pgTable(
   (t) => [uniqueIndex('agent_runs_idempotency_idx').on(t.idempotencyKey)],
 );
 
+/** Application write paths append artifacts; worker role has no update/delete/truncate grant. */
 export const artifacts = pgTable('artifacts', {
   id: uuid('id').primaryKey().defaultRandom(),
   taskId: uuid('task_id')

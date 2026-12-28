@@ -1,0 +1,1 @@
+REVOKE UPDATE, DELETE, TRUNCATE ON "artifacts" FROM flux88_worker;
