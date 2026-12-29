@@ -83,6 +83,29 @@ consume grants directly.
 | POST | /memory/:id/revoke | Hide from search, keep history |
 | DELETE | /memory/:id | Permanently remove entry and version content; retain an audit tombstone |
 
+### Export, import, and secret boundary
+
+The current application contract has no bulk memory export or import endpoint and no
+memory export/import CLI. The routes above support owner search and per-entry detail,
+write, correction, revocation, and deletion; they do not define a portable vault dump or
+bulk restore format. This boundary is separate from database backup and restore procedures
+(tracked by roadmap item 29). A privileged database operator or an infrastructure backup
+may have access beyond these application routes; this contract does not claim otherwise.
+
+Memory writes are checked by the service before entry, version, or embedding persistence.
+The scanner checks title, body, source attribution, and project ID. Corrections check the
+replacement body and change note before writing a new version. A detected pattern returns
+`secret_rejected` (HTTP 422 on the owner write and correction routes); the audit event
+records the matched pattern name and context, not the rejected value. Permanent owner
+deletion removes the entry and version bodies and keeps an audit tombstone with actor,
+entry ID, and fixed deletion reason, without memory content.
+
+These checks are heuristic pattern matching, not a guarantee that every credential or
+personal datum will be detected. Do not use the Memory Vault as a secret store or treat
+successful validation as proof that content is safe. Evidence: secret pattern unit tests
+in `packages/memory/src/write-rules.test.ts`, and persistence/audit tests for write fields
+and correction notes in `packages/memory/src/service.integration.test.ts`.
+
 ## Integrations
 
 | Method | Path | Purpose |
