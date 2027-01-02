@@ -10,6 +10,19 @@ Set `GITHUB_CONNECTOR=live`, `GITHUB_TOKEN`, and `GITHUB_REPOSITORIES=owner/repo
 
 The live GitHub path currently sends only a saved response that is bound to an exact owner approval and single-use grant. The bounded GitHub read client exists, but live feedback polling is not wired into the worker; feedback ingestion remains fixture-backed. The GitHub writer also checks the persisted connector account mode. Seeded accounts are `read_only`, and the application has no owner-facing API or UI control to enable writes. **Keep `GITHUB_CONNECTOR=mock` until that control is implemented; setting environment variables alone does not make live comments usable.** Do not change the database mode manually as a substitute for the missing owner control.
 
+### GitHub comment delivery failures and owner recovery
+
+Check **Clock Tower → Integrations** for the latest GitHub delivery status, safe error code, recovery hint, and timestamp. Use the related task's approved response and source URL to identify the exact pull request or issue. The page reports the latest provider outcome; it does not expose credentials or provide a retry button.
+
+| Outcome | Meaning and owner action |
+|---|---|
+| Authentication or permission failure | GitHub rejected the credentials or repository permission. Correct the private token configuration or its repository permissions. Do not paste credentials into the task or issue. Once live writes are supported and the configuration is corrected, submit a fresh response proposal and obtain a new approval. |
+| Rate limit or provider unavailable | GitHub refused or could not complete the request. Wait for the provider's retry window when available, then check the target before proceeding. Delivery attempts are terminal; the worker does not automatically retry GitHub comments. A later attempt must use a fresh proposal and approval. |
+| Invalid or unavailable target, or approval revalidation stopped | The request was stopped before the POST because the target, connector mode, approval, or bound draft could not be verified. Review the task's source URL and approved draft. Correct the underlying task or connector state, then create a new proposal for owner approval. |
+| Uncertain delivery or worker restart before receipt | GitHub may have accepted the POST even though the worker could not confirm its receipt. Open the exact source pull request or issue and compare the comment text and timing. If the comment is present, treat it as delivered and do not submit it again. If it is not visible, refresh and reconcile the target before taking any further action; absence from the dashboard is not proof that the POST failed. Never replay the existing outbox action. Only after resolving the outcome may a fresh proposal be submitted for a new owner approval. |
+
+Every live GitHub comment is attempted once. Network errors, unreadable or mismatched success receipts, and worker restarts after the write was claimed are recorded as uncertain and are not automatically retried. A new proposal requires a new single-use grant. The current application still lacks an owner-facing control for enabling live GitHub writes, so these steps describe recovery boundaries and do not make live delivery available; keep the connector in mock mode as stated above.
+
 ## Discord setup and current limits
 
 For live outbound notifications, configure `DISCORD_CONNECTOR=live`, `DISCORD_BOT_TOKEN`, `DISCORD_OWNER_USER_ID`, `DISCORD_GUILD_ID`, `DISCORD_CHANNEL_ID`, and include `approved_message` in `DISCORD_NOTIFICATION_TEMPLATES`. Add only the bot permissions needed in that channel: **View Channel** and **Send Messages**. Do not grant Administrator or enable the privileged Message Content intent. See Discord's [Create Message endpoint](https://docs.discord.com/developers/resources/message#create-message) and [permission definitions](https://docs.discord.com/developers/topics/permissions).
